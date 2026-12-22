@@ -56,8 +56,6 @@ import { UndoBlockedContext, UndoneEditsContext } from "../lib/undoneEdits";
 import { ApiError } from "../lib/apiClient";
 import { toast } from "../lib/toast";
 import { appendDraftForProject, useDraftPersistence } from "../hooks/useDraftPersistence";
-import { UpgradePromptModal } from "./subscription/UpgradePromptModal";
-import { ChatQuotaCard } from "./subscription/ChatQuotaCard";
 import { trackEvent } from "../lib/analytics";
 import { fetchAgentRunStatus } from "../lib/agentApi";
 import { trackBackgroundRunConcluded } from "../lib/agentStreamTelemetry";
@@ -77,7 +75,7 @@ import {
   getActiveStreamStatusText,
   isWriteToolResult,
 } from "../lib/agentRoundProgress";
-import { formatDailyResetLocalTime, parseUTCDate } from "../lib/dateUtils";
+import { parseUTCDate } from "../lib/dateUtils";
 import { useQuotaRefreshAfterLeave } from "../hooks/useQuotaRefreshAfterLeave";
 import {
   exhaustionLeftFilesUnfinished,
@@ -1989,7 +1987,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
                     isMobile={isMobile}
                     onRetry={handleRetry}
                     onQuickDraftAction={handleIterationAssistAction}
-                    onOpenUpgradeModal={() => quotaState.setShowQuotaUpgradeModal(true)}
+                    onOpenUpgradeModal={() => undefined}
                   />
                 )}
 
@@ -2103,14 +2101,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
               }}
             />
           )}
-          <ChatQuotaCard
-            open={quotaNotes.aiSendBlocked && !isStreaming && !isThinking}
-            limit={quotaState.quotaExhausted ? quotaState.aiMessageQuota?.limit : undefined}
-            resetAt={quotaState.aiMessageQuota?.reset_at ?? null}
-            lifetimeExhausted={quotaNotes.isAiLifetimeQuotaLimit}
-            lifetimeUsed={quotaState.aiMessageQuota?.lifetime_used ?? null}
-            lifetimeLimit={quotaState.aiMessageQuota?.lifetime_limit ?? null}
-          />
           <MessageInput
             focusRequest={!isMobile || activePanel === "chat" ? chatFocusRequest : 0}
             onSend={handleSendMessage}
@@ -2128,7 +2118,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
               quotaNotes.aiSendBlocked
                 ? () => {
                     quotaState.reportQuotaBlockedSend(false);
-                    quotaState.setShowQuotaUpgradeModal(true);
+                    // Quota failures remain a neutral send state. Subscription prompts are not part of the writing surface.
                   }
                 : undefined
             }
@@ -2158,63 +2148,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
           />
         </div>
       </div>
-
-      <UpgradePromptModal
-        open={quotaState.showQuotaUpgradeModal}
-        onClose={() => quotaState.setShowQuotaUpgradeModal(false)}
-        promptId="chat_quota_blocked"
-        title={
-          quotaNotes.isAiLifetimeQuotaLimit
-            ? t("chat:panel.lifetimeQuotaExceededTitle", {
-                defaultValue: "免费 AI 写作体验已全部用完",
-              })
-            : quotaNotes.isNetworkQuotaLimit
-              ? t("chat:panel.networkQuotaExceededTitle")
-              : t("chat:panel.quotaExceededTitle")
-        }
-        description={(() => {
-          if (quotaNotes.isAiLifetimeQuotaLimit) {
-            const lifetimeLimit = quotaState.aiMessageQuota?.lifetime_limit;
-            return typeof lifetimeLimit === "number" && lifetimeLimit > 0
-              ? t("chat:panel.lifetimeQuotaExceededHintWithLimit", {
-                  defaultValue:
-                    "免费账号的 {{limit}} 条 AI 写作体验已全部用完。开通 Pro 即可不限条数继续写作，你已写好的作品与导出仍可随时使用。",
-                  limit: lifetimeLimit,
-                })
-              : t("chat:panel.lifetimeQuotaExceededHint", {
-                  defaultValue:
-                    "免费账号的 AI 写作体验已全部用完。开通 Pro 即可不限条数继续写作，你已写好的作品与导出仍可随时使用。",
-                });
-          }
-          const activeLanguage = (i18n?.resolvedLanguage || i18n?.language || "").trim().toLowerCase();
-          const localResetTime = Boolean(activeLanguage) && !activeLanguage.startsWith("zh")
-            ? formatDailyResetLocalTime(activeLanguage)
-            : null;
-          if (quotaNotes.isNetworkQuotaLimit) {
-            return localResetTime
-              ? t("chat:panel.networkQuotaExceededHintLocal", { localTime: localResetTime })
-              : t("chat:panel.networkQuotaExceededHint");
-          }
-          return localResetTime
-            ? t("chat:panel.quotaExceededHintLocal", { localTime: localResetTime })
-            : t("chat:panel.quotaExceededHint");
-        })()}
-        primaryLabel={t("dashboard:billing.ctaUpgradePro")}
-        secondaryLabel={t("home:pricingTeaser.viewPricing")}
-      />
-
-      <UpgradePromptModal
-        open={undo.showFileVersionUpgradeModal}
-        onClose={() => undo.setShowFileVersionUpgradeModal(false)}
-        promptId="file_version_quota_blocked"
-        title={t("editor:versionHistory.fileVersionLimitTitle")}
-        description={t("editor:versionHistory.fileVersionLimitUpgrade")}
-        paidDescription={t("editor:versionHistory.fileVersionLimitPaid", {
-          defaultValue: "正文照常保存，只是这个文件不再生成新版本。",
-        })}
-        primaryLabel={t("common:viewUpgrade")}
-        secondaryLabel={t("common:viewPlans")}
-      />
 
       <ConfirmDialog
         open={undo.pendingUndoTarget !== null}

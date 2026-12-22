@@ -35,12 +35,9 @@ import { useProject } from "../contexts/ProjectContext";
 import { useIsMobile } from "../hooks/useMediaQuery";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useExport } from "../hooks/useExport";
-import { ApiError } from "../lib/apiClient";
 import { handleApiError } from "../lib/errorHandler";
 import { toast } from "../lib/toast";
 import { logger } from "../lib/logger";
-import { UpgradePromptModal } from "./subscription/UpgradePromptModal";
-import { getUpgradePromptDefinition } from "../config/upgradeExperience";
 import { LoadingSpinner } from "./LoadingSpinner";
 
 /**
@@ -94,7 +91,6 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", onCycleTheme}) => {
   const navigate = useNavigate();
   const { t, i18n } = useTranslation(['editor', 'common', 'dashboard', 'home']);
-  const exportUpgradePrompt = getUpgradePromptDefinition("export_format_quota_blocked");
   const { currentProjectId, currentProject } = useProject();
   // A screenplay project's text is its scripts (the file tree says 剧本): the export entry says so too.
   // Only the wording differs; what is exported is the same.
@@ -104,7 +100,6 @@ export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", on
   const { isMounted: isSettingsMounted } = useAnimatedPresence(showSettings, 180);
   const [showFeedbackDialog, setShowFeedbackDialog] = useState(false);
   const { isMounted: isFeedbackMounted } = useAnimatedPresence(showFeedbackDialog, 180);
-  const [showExportUpgradeModal, setShowExportUpgradeModal] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const mobileMenuToggleRef = useRef<HTMLButtonElement>(null);
   const isMobile = useIsMobile();
@@ -135,15 +130,7 @@ export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", on
       }
     } catch (error) {
       logger.error("Export failed", error);
-      if (
-        error instanceof ApiError &&
-        error.errorCode === "ERR_QUOTA_EXPORT_FORMAT_RESTRICTED" &&
-        exportUpgradePrompt.surface === "modal"
-      ) {
-        setShowExportUpgradeModal(true);
-      } else {
-        toast.error(handleApiError(error));
-      }
+      toast.error(handleApiError(error));
     }
   };
 
@@ -390,15 +377,6 @@ export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", on
         </Suspense>
       )}
 
-      <UpgradePromptModal
-        open={showExportUpgradeModal}
-        onClose={() => setShowExportUpgradeModal(false)}
-        promptId="export_format_quota_blocked"
-        title={t('editor:header.exportQuotaBlockedTitle')}
-        description={t('editor:header.exportQuotaBlockedDesc')}
-        primaryLabel={t('dashboard:billing.ctaUpgradePro')}
-        secondaryLabel={t('home:pricingTeaser.viewPricing')}
-      />
     </>
   );
 };

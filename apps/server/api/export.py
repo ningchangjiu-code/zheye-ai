@@ -15,8 +15,6 @@ from database import get_session
 from models import User
 from services.core.auth_service import get_current_active_user
 from services.features.export_service import export_drafts_to_txt
-from services.quota_service import quota_service
-from services.subscription.defaults import SUPPORTED_EXPORT_FORMATS, normalize_export_formats
 from utils.logger import get_logger, log_with_context
 
 logger = get_logger(__name__)
@@ -85,21 +83,6 @@ def export_project_drafts(
         session,
         forbidden_error_code=ErrorCode.NOT_AUTHORIZED_TO_EXPORT,
     )
-
-    # Check export format restriction
-    requested_format = "txt"
-    plan = quota_service.get_user_plan(session, current_user.id)
-    raw_allowed_formats = plan.features.get("export_formats")
-    if raw_allowed_formats is None:
-        allowed_formats = list(SUPPORTED_EXPORT_FORMATS)
-    else:
-        allowed_formats = normalize_export_formats(raw_allowed_formats)
-    if requested_format not in allowed_formats:
-        raise APIException(
-            error_code=ErrorCode.QUOTA_EXPORT_FORMAT_RESTRICTED,
-            status_code=402,
-            detail=f"Export format '{requested_format}' is not available on your plan. Available: {', '.join(allowed_formats)}",
-        )
 
     # 3. Generate export content
     from core.i18n import resolve_user_language
