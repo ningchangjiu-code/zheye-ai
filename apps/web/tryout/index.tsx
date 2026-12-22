@@ -40,7 +40,7 @@ function save(text:string,filename:string){
  const a=document.createElement('a'),url=URL.createObjectURL(new Blob(['\uFEFF',text],{type:'text/plain;charset=utf-8'}))
  a.download=filename+'.txt';a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)
 }
-function App(){
+export function App(){
  const [state,set]=useState<typeof seed>(load),[query,search]=useState(''),[temporary,temp]=useState(false)
  const [mobile,resize]=useState(innerWidth<850),[tab,view]=useState('editor'),[size,font]=useState(19),[night,dark]=useState(false)
  const [quotes,quote]=useState<Record<string,string>>({}),[ideas,draft]=useState<Record<string,string>>({}),[msg,say]=useState('')
@@ -49,9 +49,15 @@ function App(){
  const s=useFolio(mobile)
  const d=state.docs.find(x=>x.id===state.id)||state.docs[0], idea=ideas[d.id]||'', cited=quotes[d.id]||''
  const editor=useRef<HTMLTextAreaElement>(null),title=useRef<HTMLInputElement>(null),attach=useRef<HTMLInputElement>(null),note=useRef<HTMLTextAreaElement>(null),find=useRef<HTMLInputElement>(null)
+ function download(){save([state.book,...state.docs.map(x=>x.title+'\n\n'+x.body)].join('\n\n'),state.book||'折页书稿')}
  useEffect(()=>{const f=()=>resize(innerWidth<850);window.addEventListener('resize',f);return()=>window.removeEventListener('resize',f)},[])
  useLayoutEffect(()=>{document.documentElement.classList.toggle('dark',night)},[night])
- useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(state));temp(false)}catch{temp(true)}},[state])
+ useEffect(()=>{
+  let failed=false
+  try{localStorage.setItem(key,JSON.stringify(state))}catch{failed=true}
+  const timer=setTimeout(()=>temp(failed),0)
+  return()=>clearTimeout(timer)
+ },[state])
  useEffect(()=>{if(!msg)return;const t=setTimeout(()=>say(''),2400);return()=>clearTimeout(t)},[msg])
  useEffect(()=>{
   const f=(e:KeyboardEvent)=>{
@@ -72,7 +78,6 @@ function App(){
    if(state.docs.length<2||!confirm('移除「'+d.title+'」及本章笔记？可以撤销最近一次移除。'))return
    restore(d);const docs=state.docs.filter(x=>x.id!==d.id);set({...state,docs,id:docs[0].id});view('editor')
  }
- function download(){save([state.book,...state.docs.map(x=>x.title+'\n\n'+x.body)].join('\n\n'),state.book||'折页书稿')}
  function collect(){const a=editor.current;if(!a)return
   const text=d.body.slice(a.selectionStart,a.selectionEnd)
   if(!text){say('先选中正文里想讨论的一段');return}
@@ -119,7 +124,7 @@ function App(){
     <section>{d.notes.map((x,i)=><div className="entry" key={i}><p>{x}</p><button onClick={()=>copy(x)}><Copy/>复制</button></div>)}
     {d.id==='first0'&&<div className="entry sample"><small>讨论示例</small><p>父亲都已经死了，怎么还会知道儿子明天穿什么？</p><p>先别急着解释。让母亲拆开购物袋，拿出来一件蓝毛衣。</p><p>儿子终于松了口气。</p><p>母亲说，“这是给你爸的。”</p><button onClick={()=>draft({...ideas,[d.id]:idea+'再往下想一步，如果母亲一直知道回信地址呢？'})}><Plus/>接着想</button></div>}
     </section>
-    <div className="pad">{cited&&<button className="quote" title="移除摘录" onClick={()=>quote({...quotes,[d.id]:''})}>×　{cited.slice(0,42)}</button>}
+     <div className="pad">{cited&&<button className="quote" title="移除摘录" onClick={()=>quote({...quotes,[d.id]:''})}>× {cited.slice(0,42)}</button>}
     <textarea ref={note} placeholder="写下一个想法…" aria-label="手记" value={idea} onChange={e=>draft({...ideas,[d.id]:e.target.value})}/>
     <div><button onClick={()=>copy([state.book,d.title,cited||d.body,idea].join('\n\n'))} title="复制选段或本章正文与想法"><Copy/>复制给 AI</button><span className="space"/><button className="send" disabled={!idea.trim()} onClick={capture} aria-label="保存手记"><Check/></button></div></div>
     <small className="offline">手记保存在本机，试写版未连接模型</small>

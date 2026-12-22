@@ -247,7 +247,7 @@ const EditorComponent: React.FC<EditorProps> = () => {
       const updated = await fileApi.update(fileSync.file.id, { metadata }, { includeContent: false });
       fileSync.setFile((previous) => (previous?.id === updated.id ? { ...previous, file_metadata: updated.file_metadata } : previous));
     },
-    [fileSync.file, fileSync.setFile],
+    [fileSync],
   );
 
   const handleDeleteAnnotation = useCallback(
@@ -267,7 +267,7 @@ const EditorComponent: React.FC<EditorProps> = () => {
       const updated = await fileApi.update(fileSync.file.id, { metadata }, { includeContent: false });
       fileSync.setFile((previous) => (previous?.id === updated.id ? { ...previous, file_metadata: updated.file_metadata } : previous));
     },
-    [fileSync.file, fileSync.setFile],
+    [fileSync],
   );
 
   const handleCreateFromEmptyState = useCallback(

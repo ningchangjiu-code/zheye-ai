@@ -3,17 +3,17 @@
     "features": "Features",
     "pricing": "Pricing",
     "login": "Log in",
-    "getStarted": "Create a Free Project",
+    "getStarted": "Start writing",
     "goDashboard": "Go to Dashboard"
   },
   "hero": {
-    "badge": "AI Writing Platform for Fiction and Scripts",
+    "badge": "An AI writing workspace for authors",
     "titlePart1": "From First Idea to Final Chapter,",
     "titlePart2": "One Workspace for the Whole Book",
     "description": "Keep outlines, characters, world notes, and chapters in one project. Chat with AI to continue or rewrite chapters, and go back to an earlier version if an edit goes wrong.",
-    "cta": "Create a Free Project",
+    "cta": "Start writing",
     "secondaryCta": "View Demo",
-    "ctaSubtext": "Ready after sign-up · Start in 3 minutes"
+    "ctaSubtext": ""
   },
   "features": {
     "cloudSave": "Your writing saves automatically",
@@ -38,8 +38,8 @@
     "progressLabel": "Demo playback progress"
   },
   "whyChoose": {
-    "title": "Tools built for long-form writing",
-    "subtitle": "From first idea to exported manuscript, all in one project",
+    "title": "Keep the work coherent",
+    "subtitle": "Ideas, pages, and conversations with AI stay together in one quiet workspace",
     "conversational": {
       "title": "Conversational Creation",
       "description": "Create as naturally as chatting with a friend. AI understands your intent and helps refine your ideas."
@@ -59,10 +59,6 @@
     "voiceInput": {
       "title": "Voice Input",
       "description": "Speak your idea and it becomes text for the AI, no typing needed."
-    },
-    "materialUpload": {
-      "title": "Materials Library",
-      "description": "Pro: upload a reference novel and break out characters, settings and chapter summaries to attach while you write."
     },
     "contextAware": {
       "title": "AI Remembers Your Story",
@@ -115,9 +111,9 @@
     "opening": "Opening…"
   },
   "pricingTeaser": {
-    "title": "Start free, upgrade when needed",
+    "title": "Put the idea on the page",
     "viewPricing": "View plans",
-    "primaryCta": "Create a Free Project",
+    "primaryCta": "Start writing",
     "free": {
       "badge": "Free",
       "title": "3 AI messages/day · 12 free total",
@@ -131,8 +127,8 @@
   },
   "cta": {
     "title": "Start your next story today",
-    "subtitle": "Set up a project in 3 minutes and turn scattered ideas into a finished story",
-    "button": "Create a Free Project"
+    "subtitle": "Begin with one sentence and let the work grow into your story",
+    "button": "Start writing"
   },
   "footer": {
     "copyright": "© {{year}} ZenStory",

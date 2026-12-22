@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import {
   ArrowRight, Sparkles, Check, Zap, Book, FileText,
-  Mic, Paperclip, Brain, History, Cloud, Download,
+  Mic, Brain, History, Cloud, Download,
   Edit3, User, FolderOpen
 } from "../components/icons";
 import { useAuth } from "../contexts/AuthContext";
@@ -239,9 +239,6 @@ export default function HomePage() {
                       {t('home:hero.secondaryCta', '查看演示')}
                     </button>
                   </div>
-                  <p className="text-[10px] md:text-xs text-[hsl(var(--text-secondary))] mt-2 md:mt-3">
-                    {t('home:hero.ctaSubtext')}
-                  </p>
                 </div>
               )}
               
@@ -350,7 +347,6 @@ export default function HomePage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-10 md:gap-y-12">
             {[
               { icon: Mic, key: 'voiceInput' },
-              { icon: Paperclip, key: 'materialUpload' },
               { icon: Brain, key: 'contextAware' },
               { icon: History, key: 'versionHistory' },
               { icon: Cloud, key: 'cloudSync' },

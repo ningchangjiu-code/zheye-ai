@@ -1,19 +1,19 @@
 {
   "nav": {
     "features": "功能",
-    "pricing": "订阅权益",
+    "pricing": "",
     "login": "登录",
-    "getStarted": "免费创建项目",
+    "getStarted": "开始写作",
     "goDashboard": "进入工作台"
   },
   "hero": {
-    "badge": "面向小说与剧本的 AI 创作平台",
+    "badge": "属于作者的 AI 创作工作台",
     "titlePart1": "从灵感到连载，",
     "titlePart2": "一套工具写完整部作品",
     "description": "大纲、角色、设定和正文放在同一个项目里。和 AI 对话就能续写、改写章节，改错了也能退回之前的版本。",
-    "cta": "免费创建项目",
+    "cta": "开始写作",
     "secondaryCta": "查看演示",
-    "ctaSubtext": "注册即用 · 3 分钟上手"
+    "ctaSubtext": ""
   },
   "features": {
     "cloudSave": "写作内容自动保存",
@@ -38,8 +38,8 @@
     "progressLabel": "演示播放进度"
   },
   "whyChoose": {
-    "title": "为长篇写作准备的工具",
-    "subtitle": "从记下灵感到导出成稿，都在一个项目里完成",
+    "title": "让创作保持连贯",
+    "subtitle": "灵感、正文和与 AI 的讨论，都安静地留在同一个作品里",
     "conversational": {
       "title": "对话式创作",
       "description": "像和朋友聊天一样自然地创作，AI 理解你的意图，帮你完善想法"
@@ -59,10 +59,6 @@
     "voiceInput": {
       "title": "语音输入",
       "description": "对着麦克风说出想法，自动转成文字发给 AI，省去打字。"
-    },
-    "materialUpload": {
-      "title": "素材库",
-      "description": "Pro：上传参考小说，拆出人物、设定和章节摘要，写作时附到对话里参考。"
     },
     "contextAware": {
       "title": "AI 记住你的设定",
@@ -115,9 +111,9 @@
     "opening": "正在打开…"
   },
   "pricingTeaser": {
-    "title": "先免费开始，按需升级",
+    "title": "把想法写下来",
     "viewPricing": "查看套餐权益",
-    "primaryCta": "免费创建项目",
+    "primaryCta": "开始写作",
     "free": {
       "badge": "免费",
       "title": "每日 3 条 · 共 12 条免费 AI 消息",
@@ -131,8 +127,8 @@
   },
   "cta": {
     "title": "现在就开始你的下一部作品",
-    "subtitle": "3 分钟建好项目，把零散灵感写成完整的故事",
-    "button": "免费创建项目"
+    "subtitle": "从一句话开始，慢慢写成属于你的作品",
+    "button": "开始写作"
   },
   "footer": {
     "copyright": "© {{year}} ZenStory",

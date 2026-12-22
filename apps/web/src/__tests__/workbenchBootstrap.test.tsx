@@ -51,7 +51,10 @@ vi.mock("../contexts/MaterialLibraryContext", () => ({ useMaterialLibraryContext
 vi.mock("../contexts/MaterialAttachmentContext", () => ({
   useMaterialAttachment: () => ({ addMaterial: vi.fn(), isMaterialAttached: () => false, isAtLimit: false, maxMaterials: 5 }),
 }));
-vi.mock("../contexts/TextQuoteContext", () => ({ useTextQuote: () => ({ addQuote: vi.fn() }) }));
+vi.mock("../contexts/TextQuoteContext", () => ({
+  useTextQuote: () => ({ addQuote: vi.fn() }),
+  useOptionalTextQuote: () => ({ addQuote: vi.fn() }),
+}));
 vi.mock("../contexts/AuthContext", async () => ({
   ...(await vi.importActual<typeof import("../contexts/AuthContext")>("../contexts/AuthContext")),
   useAuth: () => ({ user: mocks.user, loading: false }),

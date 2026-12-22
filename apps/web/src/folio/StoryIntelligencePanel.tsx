@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Check, CirclePlus, Link2, Network, Trash2, X } from "lucide-react";
+import { Check, CirclePlus, GitBranch, Link2, Network, Trash2, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProject } from "../contexts/ProjectContext";
 import type { FileTreeNode, TreeNodeType } from "../types";
@@ -7,6 +7,7 @@ import { fileApi } from "../lib/api";
 
 type StoryArtifactKind = "event" | "thread" | "relationship";
 type StoryArtifactState = "open" | "resolved";
+type StoryView = "list" | "graph" | "timeline";
 
 type StoryArtifact = {
   node: FileTreeNode;
@@ -41,10 +42,58 @@ function readArtifact(node: FileTreeNode): StoryArtifact | null {
 
 const kindLabel: Record<StoryArtifactKind, string> = { event: "事件", thread: "伏笔", relationship: "关系" };
 
+/**
+ * A small, data-driven relationship map. It intentionally uses only relationship
+ * records already stored in file metadata, so the visualization never invents
+ * characters or edges and remains useful before an AI extraction pass exists.
+ */
+function RelationshipGraph({ artifacts, onOpen }: { artifacts: StoryArtifact[]; onOpen: (item: StoryArtifact) => void }) {
+  const relationships = artifacts.filter((item) => item.kind === "relationship" && (item.from || item.to));
+  const names = Array.from(new Set(relationships.flatMap((item) => [item.from, item.to]).filter(Boolean)));
+  if (relationships.length === 0 || names.length === 0) {
+    return <p className="fy-panel-empty">还没有可绘制的关系。新增一条关系记录后，这里会自动生成图谱。</p>;
+  }
+  const width = 360;
+  const height = Math.max(230, Math.min(420, 120 + names.length * 34));
+  const center = { x: width / 2, y: height / 2 };
+  const radius = Math.min(width * 0.36, height * 0.36);
+  const positions = new Map(names.map((name, index) => {
+    const angle = (index / names.length) * Math.PI * 2 - Math.PI / 2;
+    return [name, { x: center.x + Math.cos(angle) * radius, y: center.y + Math.sin(angle) * radius }];
+  }));
+  return (
+    <div className="fy-story-graph" aria-label="人物关系图谱">
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`包含 ${names.length} 个角色和 ${relationships.length} 条关系`}>
+        {relationships.map((item) => {
+          const from = positions.get(item.from);
+          const to = positions.get(item.to);
+          if (!from || !to) return null;
+          return <g key={item.node.id}>
+            <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="fy-story-edge" />
+            <title>{`${item.from} 与 ${item.to}${item.summary ? `：${item.summary}` : ""}`}</title>
+          </g>;
+        })}
+        {names.map((name) => {
+          const point = positions.get(name)!;
+          return <g key={name} transform={`translate(${point.x},${point.y})`}>
+            <circle r="25" className="fy-story-node" />
+            <text textAnchor="middle" dy="4" className="fy-story-node-label">{name.length > 6 ? `${name.slice(0, 6)}…` : name}</text>
+          </g>;
+        })}
+      </svg>
+      <div className="fy-story-graph-legend"><Network size={13} aria-hidden="true" />关系记录来自作品资料，可点击下方条目查看原文</div>
+      <div className="fy-story-graph-edges">
+        {relationships.map((item) => <button type="button" key={item.node.id} onClick={() => onOpen(item)}>{item.from || "未命名"} <Link2 size={12} aria-hidden="true" /> {item.to || "未命名"}</button>)}
+      </div>
+    </div>
+  );
+}
+
 export function StoryIntelligencePanel() {
   const { currentProjectId, setSelectedItem } = useProject();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<StoryArtifactKind | "all">("all");
+  const [view, setView] = useState<StoryView>("list");
   const [showForm, setShowForm] = useState(false);
   const [draft, setDraft] = useState({ title: "", kind: "event" as StoryArtifactKind, summary: "", date: "", chapter: "", from: "", to: "" });
   const tree = useQuery({
@@ -91,6 +140,11 @@ export function StoryIntelligencePanel() {
       <div className="fy-story-filters" role="tablist" aria-label="线索类型">
         {(["all", "event", "thread", "relationship"] as const).map((value) => <button type="button" key={value} role="tab" aria-selected={filter === value} onClick={() => setFilter(value)}>{value === "all" ? "全部" : kindLabel[value]}</button>)}
       </div>
+      <div className="fy-story-views" role="tablist" aria-label="线索视图">
+        <button type="button" role="tab" aria-selected={view === "list"} onClick={() => setView("list")}>列表</button>
+        <button type="button" role="tab" aria-selected={view === "graph"} onClick={() => setView("graph")}><Network size={13} aria-hidden="true" />关系图</button>
+        <button type="button" role="tab" aria-selected={view === "timeline"} onClick={() => setView("timeline")}><GitBranch size={13} aria-hidden="true" />时间线</button>
+      </div>
       {showForm && <form className="fy-story-form" onSubmit={(event) => { event.preventDefault(); createMutation.mutate(); }}>
         <div className="fy-story-form-row"><input autoFocus required aria-label="线索标题" placeholder="标题" value={draft.title} onChange={(event) => setDraft((value) => ({ ...value, title: event.target.value }))} /><select aria-label="线索类型" value={draft.kind} onChange={(event) => setDraft((value) => ({ ...value, kind: event.target.value as StoryArtifactKind }))}><option value="event">事件</option><option value="thread">伏笔</option><option value="relationship">关系</option></select></div>
         <textarea aria-label="线索说明" placeholder="说明或待解决的问题" rows={3} value={draft.summary} onChange={(event) => setDraft((value) => ({ ...value, summary: event.target.value }))} />
@@ -101,13 +155,21 @@ export function StoryIntelligencePanel() {
       </form>}
       {tree.isLoading && <p className="fy-panel-empty" role="status">正在读取作品线索…</p>}
       {tree.error && <p className="fy-panel-empty" role="alert">读取失败，请刷新后重试</p>}
-      {!tree.isLoading && !tree.error && visible.length === 0 && <p className="fy-panel-empty">还没有{filter === "all" ? "线索" : kindLabel[filter]}。可以手动记录，也可以让 AI 在整理资料时创建。</p>}
-      <div className="fy-story-list">
+      {view === "list" && !tree.isLoading && !tree.error && visible.length === 0 && <p className="fy-panel-empty">还没有{filter === "all" ? "线索" : kindLabel[filter]}。可以手动记录，也可以让 AI 在整理资料时创建。</p>}
+      {view === "graph" && !tree.isLoading && !tree.error && <RelationshipGraph artifacts={artifacts} onOpen={(item) => setSelectedItem({ id: item.node.id, title: item.node.title, type: item.node.file_type as TreeNodeType })} />}
+      {view === "timeline" && !tree.isLoading && !tree.error && <div className="fy-story-timeline">
+        {visible.length === 0 ? <p className="fy-panel-empty">还没有带时间或章节信息的记录。</p> : visible.map((item) => <button type="button" className="fy-story-timeline-row" key={item.node.id} onClick={() => setSelectedItem({ id: item.node.id, title: item.node.title, type: item.node.file_type as TreeNodeType })}>
+          <span className="fy-story-timeline-marker" aria-hidden="true" />
+          <span><strong>{item.node.title}</strong><small>{item.chapter || "未标注章节"}{item.date ? ` · ${item.date}` : ""}</small></span>
+          <em className={item.state === "resolved" ? "is-resolved" : ""}>{item.state === "resolved" ? "已回收" : kindLabel[item.kind]}</em>
+        </button>)}
+      </div>}
+      {view === "list" && <div className="fy-story-list">
         {visible.map((item) => <article className={`fy-story-item${item.state === "resolved" ? " is-resolved" : ""}`} key={item.node.id}>
           <button type="button" className="fy-story-item-main" onClick={() => setSelectedItem({ id: item.node.id, title: item.node.title, type: item.node.file_type as TreeNodeType })}><span className="fy-story-item-title">{item.node.title}</span><span className="fy-story-item-meta">{kindLabel[item.kind]}{item.chapter ? ` · ${item.chapter}` : ""}{item.date ? ` · ${item.date}` : ""}</span>{item.kind === "relationship" && (item.from || item.to) && <span className="fy-story-item-link"><Link2 size={13} />{item.from || "?"} ↔ {item.to || "?"}</span>}{item.summary && <span className="fy-story-item-summary">{item.summary}</span>}</button>
           <div className="fy-story-item-actions"><button type="button" aria-label={item.state === "resolved" ? "标为未解决" : "标为已解决"} title={item.state === "resolved" ? "标为未解决" : "标为已解决"} onClick={() => updateMutation.mutate({ item, state: item.state === "resolved" ? "open" : "resolved" })}>{item.state === "resolved" ? <Network size={14} /> : <Check size={14} />}</button><button type="button" aria-label="删除线索" title="删除线索" onClick={() => deleteMutation.mutate(item)}><Trash2 size={14} /></button></div>
         </article>)}
-      </div>
+      </div>}
     </section>
   );
 }

@@ -253,8 +253,33 @@ function ProjectReferences({ type }: { type: Exclude<RightPanelView, "ai" | "pre
 
 export function WorkbenchRightPanel({ right }: { right: React.ReactNode }) {
   const { t } = useTranslation(["editor"]);
-  const { selectedItem } = useProject();
-  const [view, setView] = useState<RightPanelView>("ai");
+  const { user } = useAuth();
+  const { currentProjectId, selectedItem } = useProject();
+  const viewStorageKey = `folio-right-panel:${user?.id ?? "guest"}:${currentProjectId ?? ""}`;
+  const [viewState, setViewState] = useState<{ key: string; view: RightPanelView }>({ key: "", view: "ai" });
+  const view = viewState.key === viewStorageKey ? viewState.view : "ai";
+  useEffect(() => {
+    if (!viewStorageKey) return;
+    let nextView: RightPanelView = "ai";
+    try {
+      const saved = localStorage.getItem(viewStorageKey);
+      if (["ai", "preview", "characters", "world", "notes", "history", "plot"].includes(saved ?? "")) {
+        nextView = saved as RightPanelView;
+      }
+    } catch {
+      nextView = "ai";
+    }
+    const timer = setTimeout(() => setViewState({ key: viewStorageKey, view: nextView }), 0);
+    return () => clearTimeout(timer);
+  }, [viewStorageKey]);
+  const selectView = (next: RightPanelView) => {
+    setViewState({ key: viewStorageKey, view: next });
+    try {
+      localStorage.setItem(viewStorageKey, next);
+    } catch {
+      // Panel selection remains available for this session when storage is unavailable.
+    }
+  };
   const tabs: Array<{ id: RightPanelView; icon: React.ElementType; label: string }> = [
     { id: "ai", icon: PanelRight, label: t("editor:bottomTabs.ai", "AI 助手") },
     { id: "preview", icon: BookOpen, label: "阅读预览" },
@@ -272,7 +297,7 @@ export function WorkbenchRightPanel({ right }: { right: React.ReactNode }) {
     <div className="fy-right-panel">
       <div className="fy-right-panel-tabs" role="tablist" aria-label="作品辅助面板">
         {tabs.map(({ id, icon: Icon, label }) => <button key={id} role="tab" type="button" aria-label={label} title={label} aria-selected={view === id} onClick={() => {
-          setView(id);
+          selectView(id);
           if (id === "history" && selectedItem && selectedItem.type !== "folder") openHistory();
         }}>
           <Icon size={17} aria-hidden="true" />
