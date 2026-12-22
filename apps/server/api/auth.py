@@ -387,7 +387,8 @@ async def register(
 
     username = await run_in_threadpool(_validate_and_reserve_username)
 
-    # Create new user with email_verified=False
+    # New accounts are verified immediately only when the deployment has
+    # explicitly disabled email verification because no provider is configured.
     # bcrypt is CPU-bound (~0.3s); keep it off the event loop.
     hashed_password = await run_in_threadpool(hash_password, request.password)
     verification_required = is_email_verification_required()
@@ -482,7 +483,7 @@ async def register(
         "message": get_message("auth_register_success" if success else "auth_register_delivery_pending", _accept_language),
         "email": normalized_email,
         "email_verified": new_user.email_verified,
-        "verification_sent": success,
+        "verification_sent": verification_required and success,
     }
 
 

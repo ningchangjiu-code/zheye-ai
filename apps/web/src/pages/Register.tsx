@@ -137,6 +137,14 @@ export const Register: React.FC = () => {
 
     try {
       const result = await register(trimmedEmail, password);
+      if (result?.email_verified) {
+        // Password-only deployments do not have an email verification step.
+        // Send the author to the normal login continuation instead of showing
+        // a verification form that cannot be completed.
+        toast.success(t('auth:register.success'));
+        navigate(loginLink, { state: { identifier: result.email || trimmedEmail } });
+        return;
+      }
       if (result?.verification_sent === false) {
         const path = selectedPlan ? `/verify-email?${new URLSearchParams({ plan: selectedPlan }).toString()}` : '/verify-email';
         navigate(path, { state: { email: result.email || trimmedEmail, verificationSent: false } });
