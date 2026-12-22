@@ -1,0 +1,75 @@
+# FastAPI and dependencies
+fastapi==0.123.7
+uvicorn[standard]>=0.24.0
+# sqlmodel 0.0.45+ rejects naive datetimes on insert; the models still default to
+# datetime.utcnow, so stay below it until those defaults are timezone-aware.
+sqlmodel>=0.0.14,<0.0.45
+python-multipart>=0.0.6
+pydantic-settings>=2.0.0
+
+# OpenAI-compatible API client (used directly by the native agent runtime in
+# agent/runtime/ and core/llm_providers.py for MiniMax /v1/responses and
+# DeepSeek /v1/chat/completions). openai 3.x uses HTTPX2 internally: pass
+# openai.Timeout, not httpx.Timeout, to the clients.
+openai>=3.0.0,<4
+
+
+# Prefect for workflow orchestration. Keep this aligned with prefect.yaml and the
+# Prefect server image: the API, server, and worker must resolve the same tested
+# Prefect/FastAPI pair. FastAPI 0.141.x breaks PrefectRouter at runtime even though
+# Prefect's declared upper bound is <1.0, so FastAPI is pinned above as well.
+prefect==3.7.2
+# Keep the metadata backport explicit for the Python 3.11 server/worker images.
+importlib-metadata>=4.4
+
+# Authentication
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+python-jose[cryptography]>=3.3.0
+python-dotenv>=1.0.0
+authlib>=1.2.0
+httpx>=0.24.0
+
+# Email validation (required by Pydantic EmailStr)
+email-validator>=2.1.0
+
+# Vector computation
+numpy>=1.24.0
+
+# File encoding detection
+chardet>=5.0.0
+
+# Chinese number conversion (中文数字转阿拉伯数字)
+cn2an>=0.5.0
+
+# JSON repair for tool calling robustness
+json-repair>=0.40.0
+
+# Database
+aiosqlite>=0.19.0
+psycopg2-binary>=2.9.9  # PostgreSQL support (sync)
+psycopg[binary]>=3.1.0  # PostgreSQL psycopg3 driver
+asyncpg>=0.29.0  # Async PostgreSQL driver
+
+
+
+# Database migrations (recommended for production)
+alembic>=1.12.0
+
+# Redis for caching and verification codes
+redis>=5.0.0
+
+# Email service
+resend>=0.8.0
+
+# Testing
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+pytest-cov>=4.1.0
+pytest-mock>=3.11.0
+pytest-xdist>=3.5.0
+responses>=0.23.0
+
+# Linting (for pre-commit hooks & CI)
+ruff==0.17.6
+pylint>=3.0.0

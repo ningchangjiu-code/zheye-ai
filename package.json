@@ -1,0 +1,16 @@
+{
+  "name": "zenstory-monorepo",
+  "private": true,
+  "scripts": {
+    "gate": "bash ./scripts/ci/local-gha.sh",
+    "gate:e2e": "bash ./scripts/ci/local-gha.sh --with-e2e",
+    "gate:lite": "bash ./scripts/ci/local-gha.sh --skip-db-tests",
+    "e2e:zenstory:local": "E2E_SUITE=smoke bash ./scripts/ci/ci.sh e2e --lite",
+    "e2e:zenstory:local:default": "E2E_SUITE=default bash ./scripts/ci/ci.sh e2e --lite",
+    "e2e:zenstory:local:nightly": "E2E_SUITE=nightly bash ./scripts/ci/ci.sh e2e --lite",
+    "e2e:zenstory:local:release": "E2E_SUITE=release bash ./scripts/ci/ci.sh e2e --lite",
+    "e2e:zenstory:local:full": "E2E_SUITE=full bash ./scripts/ci/ci.sh e2e --lite",
+    "dev:web": "cd apps/web && npm run dev",
+    "dev:server": "cd apps/server && python3 main.py"
+  }
+}

@@ -1,0 +1,819 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      expected_source_sha:
+        description: 'Exact main SHA for full release recovery checks'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Main pushes feed provider-native CI gates; never cancel their evidence.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+      frontend: ${{ steps.scope.outputs.frontend }}
+      cli: ${{ steps.scope.outputs.cli }}
+      ci: ${{ steps.scope.outputs.ci }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        ref: ${{ github.sha }}
+
+    - name: Validate exact-source release recovery
+      if: github.event_name == 'workflow_dispatch'
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+      run: node scripts/ci/check-workflow-results.mjs recovery-source
+
+    - name: Detect changed paths
+      if: github.event_name != 'workflow_dispatch'
+      id: filter
+      uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+      with:
+        filters: |
+          server_backend:
+            - 'apps/server/**'
+          web_frontend:
+            - 'apps/web/**'
+            - 'pnpm-lock.yaml'
+            - 'pnpm-workspace.yaml'
+            - 'package.json'
+            - 'scripts/quality/**'
+          cli:
+            - 'apps/cli/**'
+            - 'scripts/cli-release*.mjs'
+            - 'pnpm-lock.yaml'
+          ci:
+            - '.github/workflows/**'
+            - '.github/actions/**'
+            - '.yamllint'
+            - 'docker-compose.full.yml'
+            - 'scripts/ci/**'
+
+    - name: Resolve validated CI scope
+      id: scope
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        FILTER_BACKEND: ${{ steps.filter.outputs.server_backend }}
+        FILTER_FRONTEND: ${{ steps.filter.outputs.web_frontend }}
+        FILTER_CLI: ${{ steps.filter.outputs.cli }}
+        FILTER_CI: ${{ steps.filter.outputs.ci }}
+      run: node scripts/ci/check-workflow-results.mjs scope
+
+  frontend-lint:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.frontend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Setup frontend
+      uses: ./.github/actions/setup-frontend
+
+    - name: Check CSS design token usage
+      run: |
+        cd apps/web
+        pnpm lint:tokens
+
+    - name: Check i18n defaultValue key coverage
+      run: |
+        cd apps/web
+        pnpm lint:i18n-keys
+
+    - name: Run ESLint
+      run: |
+        cd apps/web
+        pnpm lint
+
+  ci-lint:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Setup Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: '3.13'
+
+    - name: Install yamllint
+      run: pip install --disable-pip-version-check yamllint==1.38.0
+
+    - name: Lint CI workflows
+      run: |
+        yamllint .github/workflows/ .github/actions/
+
+    - name: Setup Node.js for control regressions
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: '20'
+
+    - name: Test CI and deployment control regressions
+      run: node --test scripts/ci/*.test.mjs
+
+  backend-test:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    name: backend-test (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The shards partition tests/ by construction, so their union is the
+        # former single pytest run: tests/test_api (about 60% of runtime) is
+        # split by one shared file glob, and `other` ignores the whole API
+        # directory. scripts/ci/coverage-artifact-contract.test.mjs enforces this.
+        include:
+        - shard: api-a-f
+          targets: tests/test_api/test_[a-f]*.py
+        - shard: api-g-z
+          targets: tests/test_api --ignore-glob=tests/test_api/test_[a-f]*.py
+        - shard: other
+          targets: tests --ignore=tests/test_api
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: zenstory_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: '3.13'
+        cache: 'pip'
+
+    - name: Install dependencies
+      run: |
+        cd apps/server
+        pip install --disable-pip-version-check -r requirements.txt
+
+    - name: Create test environment file
+      run: |
+        cd apps/server
+        cat > .env.test << EOF
+        DATABASE_URL=postgresql://test:test@localhost:5433/zenstory_test
+        REDIS_URL=redis://localhost:6380/1
+        OPENAI_API_KEY=test-key-for-ci-testing
+        JWT_SECRET_KEY=test-secret-key-min-32-characters-for-ci-testing
+        REDEMPTION_CODE_HMAC_SECRET=test-hmac-secret-min-32-characters-for-ci
+        EOF
+
+    - name: Run unit tests with pytest
+      env:
+        DATABASE_URL: postgresql://test:test@localhost:5433/zenstory_test
+        ZENSTORY_TEST_POSTGRES_ADMIN_URL: postgresql://test:test@localhost:5433/zenstory_test
+        ZENSTORY_TEST_REDIS_URL: redis://localhost:6380/1
+        COVERAGE_FILE: .coverage.${{ matrix.shard }}
+        SHARD_TARGETS: ${{ matrix.targets }}
+      run: |
+        cd apps/server
+        # A shard's partial coverage is not gated here; backend-coverage
+        # combines every shard and enforces the 80% gate on the union.
+        # -q cancels pytest.ini's -v so 5,000 per-test lines are not logged.
+        # --cov-report= skips per-shard HTML/XML rendering (backend-coverage builds XML once).
+        # SHARD_TARGETS is intentionally unquoted: its API glob must expand.
+        # shellcheck disable=SC2086
+        pytest $SHARD_TARGETS --cov=. --cov-fail-under=0 --cov-report= --durations=15 -q
+
+    - name: Upload shard coverage data
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: backend-coverage-${{ matrix.shard }}
+        path: apps/server/.coverage.${{ matrix.shard }}
+        include-hidden-files: true
+        if-no-files-found: error
+        retention-days: 1
+
+  backend-coverage:
+    needs: [detect-changes, backend-test]
+    if: needs.detect-changes.outputs.backend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: '3.13'
+
+    - name: Install coverage
+      run: pip install --disable-pip-version-check "$(grep '^pytest-cov' apps/server/requirements.txt)"
+
+    - name: Download shard coverage data
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      with:
+        pattern: backend-coverage-*
+        path: apps/server/coverage-data
+        merge-multiple: true
+
+    - name: Combine shard coverage
+      working-directory: apps/server
+      run: |
+        set -euo pipefail
+        shards=$(find coverage-data -maxdepth 1 -name '.coverage.*' | wc -l)
+        if [[ "$shards" != "3" ]]; then
+          echo "::error::Expected 3 backend coverage shards, found $shards"
+          exit 1
+        fi
+        coverage combine coverage-data
+        coverage xml -o coverage.xml --fail-under=0
+
+    - name: Enforce backend coverage gate
+      working-directory: apps/server
+      run: coverage report --fail-under=80
+
+    - name: Upload coverage to Codecov
+      # Optional reporting; mandatory tests and coverage gates above are unchanged.
+      continue-on-error: true
+      uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4
+      with:
+        file: ./apps/server/coverage.xml
+        flags: unittests
+        name: codecov-umbrella
+        fail_ci_if_error: false
+        token: ${{ secrets.CODECOV_TOKEN }}
+
+  backend-integration:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: zenstory_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: '3.13'
+        cache: 'pip'
+
+    - name: Install dependencies
+      run: |
+        cd apps/server
+        pip install --disable-pip-version-check -r requirements.txt
+
+    - name: Run ruff
+      run: |
+        cd apps/server
+        ruff check agent/ api/ services/
+
+    - name: Create test environment file
+      run: |
+        cd apps/server
+        cat > .env.test << EOF
+        DATABASE_URL=postgresql://test:test@localhost:5433/zenstory_test
+        REDIS_URL=redis://localhost:6380/1
+        OPENAI_API_KEY=test-key-for-ci-testing
+        JWT_SECRET_KEY=test-secret-key-min-32-characters-for-ci-testing
+        REDEMPTION_CODE_HMAC_SECRET=test-hmac-secret-min-32-characters-for-ci
+        EOF
+
+    - name: Run PostgreSQL Alembic migration smoke test
+      env:
+        DATABASE_URL: postgresql://test:test@localhost:5433/zenstory_migration_test
+      run: |
+        set -euo pipefail
+        cd apps/server
+        python - <<'PY'
+        import psycopg
+        from sqlalchemy import create_engine
+        from sqlmodel import SQLModel
+        import models  # noqa: F401
+
+        admin_url = "postgresql://test:test@localhost:5433/zenstory_test"
+        migration_url = "postgresql://test:test@localhost:5433/zenstory_migration_test"
+        with psycopg.connect(admin_url, autocommit=True) as connection:
+            connection.execute("DROP DATABASE IF EXISTS zenstory_migration_test")
+            connection.execute("CREATE DATABASE zenstory_migration_test ENCODING 'UTF8' TEMPLATE template0")
+
+        # Legacy Jan-2026 migrations alter tables originally created by create_all;
+        # seed the baseline schema, then prove single-head downgrade + upgrade on real PostgreSQL.
+        engine = create_engine(migration_url)
+        try:
+            SQLModel.metadata.create_all(engine)
+        finally:
+            engine.dispose()
+        PY
+        trap 'python -c "import psycopg; conn = psycopg.connect(\"postgresql://test:test@localhost:5433/zenstory_test\", autocommit=True); conn.execute(\"DROP DATABASE IF EXISTS zenstory_migration_test\"); conn.close()"' EXIT
+        heads=$(alembic heads)
+        echo "$heads"
+        head_count=$(printf '%s\n' "$heads" | grep -c '(head)')
+        if [[ "$head_count" != "1" ]]; then
+          echo "::error::Expected exactly 1 Alembic head, found $head_count"
+          exit 1
+        fi
+        alembic stamp head
+        alembic downgrade -8
+        alembic upgrade head
+        alembic upgrade head
+        python - <<'PY'
+        import os
+        import subprocess
+        from sqlalchemy import create_engine, inspect
+
+        current = subprocess.check_output(["alembic", "current"], text=True).strip()
+        assert "(head)" in current, f"Expected Alembic current to be at head, got: {current}"
+
+        engine = create_engine(os.environ["DATABASE_URL"])
+        try:
+            inspector = inspect(engine)
+            assert inspector.has_table("chat_message_ux_summary"), "Missing chat_message_ux_summary table"
+            assert inspector.has_table("agent_round_metric"), "Missing agent_round_metric table"
+            payment_cols = {col["name"] for col in inspector.get_columns("payment_order")}
+            for col in ("provider", "currency", "paid_amount_cents", "refunded_amount_cents", "disputed_at"):
+                assert col in payment_cols, f"Missing payment_order.{col}"
+            chat_indexes = {idx["name"] for idx in inspector.get_indexes("chat_message")}
+            assert "ix_chat_message_assistant_feedback_created_at" in chat_indexes
+            payment_uniques = {uc["name"] for uc in inspector.get_unique_constraints("payment_order")}
+            assert "uq_payment_order_provider_trade_no" in payment_uniques
+            quota_cols = {col["name"] for col in inspector.get_columns("usage_quota")}
+            assert "ai_conversations_lifetime_used" in quota_cols, "Missing usage_quota.ai_conversations_lifetime_used"
+            project_cols = {col["name"]: col for col in inspector.get_columns("project")}
+            for col in ("current_phase", "writing_style"):
+                assert col in project_cols, f"Missing project.{col}"
+                assert getattr(project_cols[col]["type"], "length", None) == 2000, (
+                    f"Expected project.{col} length 2000, got {project_cols[col]['type']!r}"
+                )
+            file_cols = {col["name"] for col in inspector.get_columns("file")}
+            assert "revision" in file_cols, "Missing file.revision"
+        finally:
+            engine.dispose()
+        PY
+
+    - name: Run PostgreSQL regressions serially
+      env:
+        ZENSTORY_TEST_POSTGRES_URL: postgresql://test:test@localhost:5433/zenstory_postgres_tests
+        DATABASE_URL: postgresql://test:test@localhost:5433/zenstory_postgres_tests
+      run: |
+        cd apps/server
+        python - <<'PY'
+        import psycopg
+
+        with psycopg.connect(
+            "postgresql://test:test@localhost:5433/zenstory_test",
+            autocommit=True,
+        ) as connection:
+            connection.execute("CREATE DATABASE zenstory_postgres_tests ENCODING 'UTF8' TEMPLATE template0")
+        PY
+        pytest -n 0 --no-cov \
+          tests/test_core/test_database_startup.py \
+          tests/test_core/test_database_timezone.py \
+          tests/test_flows/unit/test_database_session_timezone.py \
+          tests/test_services/test_admin_roles_postgres.py \
+          tests/test_services/test_admin_skills_postgres.py \
+          tests/test_services/test_commercial_backend_postgres.py \
+          tests/test_services/test_cost_budget_postgres.py \
+          tests/test_services/test_free_ai_daily_limit_postgres.py \
+          tests/test_services/test_free_ai_network_quota_postgres.py \
+          tests/test_services/test_material_trial_postgres.py \
+          tests/test_services/test_material_refunds_postgres.py \
+          tests/test_services/test_agent_file_preconditions_postgres.py \
+          tests/test_services/test_edit_undo_card_postgres.py \
+          tests/test_services/test_agent_auth_postgres.py \
+          tests/test_services/test_auth_refresh_revocation_postgres.py \
+          tests/test_services/test_registration_recovery_postgres.py \
+          tests/test_api/test_public_skill_counts_postgres.py \
+          tests/test_api/test_chat_worker_postgres.py \
+          tests/test_api/test_chat_session_concurrency_postgres.py \
+          tests/test_api/test_chat_history_order_postgres.py \
+          tests/test_agent/test_query_files_summary_projection.py \
+          tests/test_agent/test_failed_generation_finalization_postgres.py \
+          tests/test_agent/test_tool_concurrency_postgres.py \
+          tests/test_agent/test_update_project_lock_postgres.py \
+          tests/test_services/test_project_capacity_concurrency_postgres.py \
+          tests/test_services/test_first_work_concurrency_postgres.py \
+          tests/test_services/test_tree_writers_postgres.py \
+          tests/test_services/test_canonical_folder_repair_postgres.py \
+          tests/test_services/test_tree_delete_traversal_postgres.py \
+          tests/test_services/test_file_upload_postgres.py \
+          tests/test_services/test_persisted_order_bounds_postgres.py \
+          tests/test_services/test_payment_fulfillment_concurrency_postgres.py \
+          tests/test_services/test_chat_message_archival_postgres.py \
+          tests/test_agent/test_snapshot_mutation_postgres.py
+
+    - name: Register every production Prefect deployment
+      working-directory: apps/server
+      env:
+        DATABASE_URL: postgresql://test:test@localhost:5433/zenstory_test
+      run: |
+        set -euo pipefail
+        prefect server start --host 127.0.0.1 --port 4200 > /tmp/prefect-deploy.log 2>&1 &
+        server_pid=$!
+        trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+
+        for attempt in {1..30}; do
+          if curl --fail --silent http://127.0.0.1:4200/api/health > /dev/null; then
+            break
+          fi
+          if [[ "$attempt" == "30" ]]; then
+            cat /tmp/prefect-deploy.log
+            exit 1
+          fi
+          sleep 1
+        done
+
+        export PREFECT_API_URL=http://127.0.0.1:4200/api
+        prefect work-pool create zenstory-pool --type process
+        prefect deploy --all
+        python scripts/prefect_deployments_contract.py
+
+  prefect-compatibility:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    name: Prefect compatibility (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.13']
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: zenstory_prefect_test
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+
+    - name: Create the Prefect 3.4.19 database schema
+      env:
+        PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://test:test@localhost:5434/zenstory_prefect_test
+      run: |
+        pip install --disable-pip-version-check \
+          "prefect==3.4.19" \
+          "fastapi<0.116" \
+          asyncpg \
+          importlib-metadata \
+          psycopg2-binary
+        prefect server database upgrade -y
+
+    - name: Upgrade to the production Prefect compatibility pair
+      run: |
+        pip install --upgrade \
+          "$(grep '^prefect==' apps/server/requirements.txt)" \
+          "$(grep '^fastapi==' apps/server/requirements.txt)" \
+          asyncpg \
+          psycopg2-binary
+        python -c 'import fastapi, prefect; assert prefect.__version__ == "3.7.2"; assert fastapi.__version__ == "0.123.7"'
+
+    - name: Upgrade the old schema and exercise server API, client, task, and flow
+      env:
+        PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://test:test@localhost:5434/zenstory_prefect_test
+      run: |
+        set -euo pipefail
+        prefect server database upgrade -y
+        prefect server start --host 127.0.0.1 --port 4200 > /tmp/prefect-contract.log 2>&1 &
+        server_pid=$!
+        trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+
+        for attempt in {1..30}; do
+          if curl --fail --silent http://127.0.0.1:4200/api/health > /dev/null; then
+            break
+          fi
+          if [[ "$attempt" == "30" ]]; then
+            cat /tmp/prefect-contract.log
+            exit 1
+          fi
+          sleep 1
+        done
+
+        PREFECT_API_URL=http://127.0.0.1:4200/api \
+          python apps/server/scripts/prefect_contract.py
+
+  production-images:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    name: Production image (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: api-python-3.13
+          dockerfile: apps/server/Dockerfile
+          context: apps/server
+        - name: prefect-server-python-3.11
+          dockerfile: apps/server/docker/Dockerfile.prefect-server
+          context: .
+        - name: prefect-worker-python-3.11
+          dockerfile: apps/server/docker/Dockerfile.prefect-worker
+          context: .
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+    - name: Build production image
+      uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      with:
+        context: ${{ matrix.context }}
+        file: ${{ matrix.dockerfile }}
+        push: false
+        tags: zenstory-${{ matrix.name }}:ci
+        cache-from: type=gha,scope=${{ matrix.name }}
+        cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  frontend-test:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.frontend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    # The coverage run alone takes 3–4.5 minutes; 5 left no room for slow runners.
+    timeout-minutes: 10
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Setup frontend
+      uses: ./.github/actions/setup-frontend
+
+    - name: Run frontend tests with coverage
+      run: |
+        cd apps/web
+        pnpm test:coverage
+
+    - name: Collect native generator coverage (Node 20.11+)
+      working-directory: apps/web
+      run: |
+        node --version
+        pnpm test:site:coverage
+        python3 - <<'PYTHON'
+        from pathlib import Path
+        report = Path('coverage/site-lcov.info').read_text()
+        for name in ('build-site-layout.mjs',):
+            records = [r for r in report.split('end_of_record') if f'SF:scripts/{name}\n' in r]
+            assert len(records) == 1, f'Missing or duplicate generator coverage: {name}'
+            assert any(line.startswith('DA:') and int(line.split(',')[1]) > 0
+                       for line in records[0].splitlines()), f'No measured generator coverage: {name}'
+        print('App layout generator has measured coverage.')
+        PYTHON
+
+    - name: Upload frontend coverage to Codecov
+      # Optional reporting; mandatory tests and coverage gates above are unchanged.
+      continue-on-error: true
+      uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4
+      with:
+        files: ./apps/web/coverage/lcov.info,./apps/web/coverage/site-lcov.info
+        disable_search: true
+        flags: frontend
+        name: frontend-coverage
+        fail_ci_if_error: false
+        token: ${{ secrets.CODECOV_TOKEN }}
+
+  frontend-build:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.frontend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Setup frontend
+      uses: ./.github/actions/setup-frontend
+
+    - name: Build with typecheck
+      run: |
+        cd apps/web
+        pnpm build:typecheck
+
+  cli-test:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.cli == 'true' || needs.detect-changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Setup pnpm
+      uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      with:
+        version: 10.29.3
+
+    - name: Setup Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: '20'
+        cache: 'pnpm'
+        cache-dependency-path: pnpm-lock.yaml
+
+    - name: Install CLI dependencies
+      run: pnpm install --frozen-lockfile --filter zenstory
+
+    - name: Test CLI release controls and real metadata
+      run: |
+        node --test scripts/cli-release.test.mjs
+        node scripts/cli-release.mjs check --publishing false
+
+    - name: Run CLI tests
+      run: pnpm --filter zenstory test
+
+    - name: Build CLI
+      run: pnpm --filter zenstory build
+
+    - name: Check npm package contents
+      working-directory: apps/cli
+      run: npm pack --dry-run
+
+  vercel-build:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.frontend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Set up production Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: apps/web/package-lock.json
+
+    - name: Install the Vercel dependency graph
+      working-directory: apps/web
+      run: npm ci --legacy-peer-deps
+
+    - name: Audit the Vercel dependency graph
+      working-directory: apps/web
+      # High/critical advisories fail, except unpatched dev-only ones listed with a review date in audit-allowlist.json.
+      run: node scripts/audit-gate.mjs
+
+    - name: Build with the Vercel dependency graph
+      working-directory: apps/web
+      run: npx tsc -b && npm run build:vercel
+
+  frontend-e2e-smoke:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.frontend == 'true' || needs.detect-changes.outputs.ci == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Setup frontend
+      uses: ./.github/actions/setup-frontend
+
+    - name: Resolve Playwright version
+      id: pw-ver
+      run: echo "version=$(node -p "require('./apps/web/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Playwright Chromium
+      id: playwright-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-chromium-${{ steps.pw-ver.outputs.version }}
+
+    - name: Install Chromium for mocked E2E smoke
+      run: |
+        cd apps/web
+        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+          pnpm exec playwright install-deps chromium
+        else
+          pnpm exec playwright install --with-deps chromium
+        fi
+
+    - name: Run mocked frontend E2E smoke specs
+      env:
+        CI: true
+        PLAYWRIGHT_EXTERNAL_BACKEND: "1"
+      run: |
+        cd apps/web
+        pnpm exec playwright test \
+          e2e/visual-standard-mocked.spec.ts \
+          e2e/app-layout-details-mocked.spec.ts \
+          e2e/editor-review-mocked.spec.ts \
+          e2e/chat-file-open-mocked.spec.ts \
+          e2e/admin-routes-smoke-mocked.spec.ts \
+          e2e/app-public-polish-mocked.spec.ts \
+          e2e/file-search-mocked.spec.ts \
+          e2e/header-export-menu-mocked.spec.ts \
+          --project=chromium --no-deps
+
+    - name: Upload Playwright smoke report
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      if: failure()
+      with:
+        name: playwright-pr-smoke-report
+        path: apps/web/playwright-report/
+        retention-days: 7
+
+  ci-summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [detect-changes, frontend-lint, ci-lint, backend-test, backend-coverage, backend-integration, prefect-compatibility, production-images, frontend-test, frontend-build, cli-test, vercel-build, frontend-e2e-smoke]
+    if: always()
+    steps:
+    - name: Checkout result validator
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Check CI results
+      env:
+        DETECT_CHANGES_RESULT: ${{ needs['detect-changes'].result }}
+        BACKEND_CHANGED: ${{ needs['detect-changes'].outputs.backend }}
+        FRONTEND_CHANGED: ${{ needs['detect-changes'].outputs.frontend }}
+        CLI_CHANGED: ${{ needs['detect-changes'].outputs.cli }}
+        CI_CHANGED: ${{ needs['detect-changes'].outputs.ci }}
+        FRONTEND_LINT_RESULT: ${{ needs['frontend-lint'].result }}
+        CI_LINT_RESULT: ${{ needs['ci-lint'].result }}
+        BACKEND_TEST_RESULT: ${{ needs['backend-test'].result }}
+        BACKEND_COVERAGE_RESULT: ${{ needs['backend-coverage'].result }}
+        BACKEND_INTEGRATION_RESULT: ${{ needs['backend-integration'].result }}
+        PREFECT_COMPATIBILITY_RESULT: ${{ needs['prefect-compatibility'].result }}
+        PRODUCTION_IMAGES_RESULT: ${{ needs['production-images'].result }}
+        FRONTEND_TEST_RESULT: ${{ needs['frontend-test'].result }}
+        FRONTEND_BUILD_RESULT: ${{ needs['frontend-build'].result }}
+        CLI_TEST_RESULT: ${{ needs['cli-test'].result }}
+        VERCEL_BUILD_RESULT: ${{ needs['vercel-build'].result }}
+        FRONTEND_E2E_SMOKE_RESULT: ${{ needs['frontend-e2e-smoke'].result }}
+      run: node scripts/ci/check-workflow-results.mjs ci

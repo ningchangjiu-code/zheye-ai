@@ -1,0 +1,287 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build:vercel",
+  "outputDirectory": "dist",
+  "installCommand": "npm install --legacy-peer-deps",
+  "devCommand": "npm run dev",
+  "framework": "vite",
+  "redirects": [
+    {
+      "source": "/_app",
+      "destination": "https://app.zenstory.ai/",
+      "permanent": true
+    },
+    {
+      "source": "/_app/",
+      "destination": "https://app.zenstory.ai/",
+      "permanent": true
+    },
+    {
+      "source": "/_app/index.html",
+      "destination": "https://app.zenstory.ai/",
+      "permanent": true
+    },
+    {
+      "source": "/_app/home.html",
+      "destination": "https://app.zenstory.ai/",
+      "permanent": true
+    },
+    {
+      "source": "/_app/pricing.html",
+      "destination": "https://app.zenstory.ai/pricing",
+      "permanent": true
+    },
+    {
+      "source": "/_app/robots.txt",
+      "destination": "https://app.zenstory.ai/robots.txt",
+      "permanent": true
+    },
+    {
+      "source": "/_app/sitemap.xml",
+      "destination": "https://app.zenstory.ai/sitemap.xml",
+      "permanent": true
+    },
+    {
+      "source": "/index.html",
+      "destination": "https://app.zenstory.ai/",
+      "permanent": true,
+      "has": [
+        {
+          "type": "host",
+          "value": "app\\.zenstory\\.ai|app-preview\\.zenstory\\.ai"
+        }
+      ]
+    },
+    {
+      "source": "/:path((?:docs|privacy-policy|terms-of-service)(?:/.*)?)/index.html",
+      "destination": "https://app.zenstory.ai/:path",
+      "permanent": true,
+      "has": [
+        {
+          "type": "host",
+          "value": "app\\.zenstory\\.ai"
+        }
+      ]
+    },
+    {
+      "source": "/:path((?:docs|privacy-policy|terms-of-service)(?:/.*)?)/index.html",
+      "destination": "https://app-preview.zenstory.ai/:path",
+      "permanent": true,
+      "has": [
+        {
+          "type": "host",
+          "value": "app-preview\\.zenstory\\.ai"
+        }
+      ]
+    },
+    {
+      "source": "/:path((?:zh|en|research|projects|oh-story|drama-skills|novel-to-game|video-recap|dsh|workbench|guides|compare|glossary|llms\\.txt)(?:/.*)?)/index.html",
+      "destination": "https://zenstory.ai/:path",
+      "permanent": true,
+      "has": [
+        {
+          "type": "host",
+          "value": "app\\.zenstory\\.ai"
+        }
+      ]
+    },
+    {
+      "source": "/:path((?:zh|en|research|projects|oh-story|drama-skills|novel-to-game|video-recap|dsh|workbench|guides|compare|glossary|llms\\.txt)(?:/.*)?)/index.html",
+      "destination": "https://geo-preview.zenstory.ai/:path",
+      "permanent": true,
+      "has": [
+        {
+          "type": "host",
+          "value": "app-preview\\.zenstory\\.ai"
+        }
+      ]
+    },
+    {
+      "source": "/:path((?:zh|en|research|projects|oh-story|drama-skills|novel-to-game|video-recap|dsh|workbench|guides|compare|glossary|llms\\.txt)(?:/.*)?)",
+      "destination": "https://zenstory.ai/:path",
+      "permanent": true,
+      "has": [
+        {
+          "type": "host",
+          "value": "app\\.zenstory\\.ai"
+        }
+      ]
+    },
+    {
+      "source": "/:path((?:zh|en|research|projects|oh-story|drama-skills|novel-to-game|video-recap|dsh|workbench|guides|compare|glossary|llms\\.txt)(?:/.*)?)",
+      "destination": "https://geo-preview.zenstory.ai/:path",
+      "permanent": true,
+      "has": [
+        {
+          "type": "host",
+          "value": "app-preview\\.zenstory\\.ai"
+        }
+      ]
+    }
+  ],
+  "headers": [
+    {
+      "source": "/:path(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "app-preview\\.zenstory\\.ai|.*\\.vercel\\.app"
+        }
+      ],
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/:path((?!pricing(?:/$|$)|index\\.html$|zh(?:/|$)|en(?:/|$)|research(?:/|$)|projects(?:/|$)|oh-story(?:/|$)|drama-skills(?:/|$)|novel-to-game(?:/|$)|video-recap(?:/|$)|dsh(?:/|$)|workbench(?:/|$)|guides(?:/|$)|compare(?:/|$)|glossary(?:/|$)|llms\\.txt(?:/|$)|api(?:/|$)|assets(?:/|$)|fonts(?:/|$)|brand(?:/|$)|locales(?:/|$)|_app(?:/|$)|robots\\.txt$|sitemap\\.xml$|favicon\\.(?:ico|svg)$|version\\.json$|1e4acbc11fe3407a8a641d69a13af696\\.txt$).+)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/:path(api(?:/.*)?)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
+        },
+        {
+          "key": "x-vercel-enable-rewrite-caching",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "source": "/1e4acbc11fe3407a8a641d69a13af696.txt",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
+        }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/locales/(.*)",
+      "has": [
+        {
+          "type": "query",
+          "key": "v"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/:path(brand/.*|favicon\\.svg)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/fonts/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/favicon.ico",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/:path(api(?:/.*)?)",
+      "destination": "https://staging-api-staging-a289.up.railway.app/:path",
+      "has": [
+        {
+          "type": "host",
+          "value": "app-preview\\.zenstory\\.ai|.*\\.vercel\\.app"
+        }
+      ]
+    },
+    {
+      "source": "/:path(api(?!/(?:v1/agent/stream|v1/materials/upload)(?:/|$))(?:/.*)?)",
+      "destination": "https://api.zenstory.ai/:path"
+    },
+    {
+      "source": "/",
+      "destination": "/_app/home.html",
+      "has": [
+        {
+          "type": "host",
+          "value": "app\\.zenstory\\.ai|app-preview\\.zenstory\\.ai|.*\\.vercel\\.app"
+        }
+      ]
+    },
+    {
+      "source": "/pricing",
+      "destination": "/_app/pricing.html",
+      "has": [
+        {
+          "type": "host",
+          "value": "app\\.zenstory\\.ai|app-preview\\.zenstory\\.ai|.*\\.vercel\\.app"
+        }
+      ]
+    },
+    {
+      "source": "/robots.txt",
+      "destination": "/_app/robots.txt",
+      "has": [
+        {
+          "type": "host",
+          "value": "app\\.zenstory\\.ai|app-preview\\.zenstory\\.ai|.*\\.vercel\\.app"
+        }
+      ]
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/_app/sitemap.xml",
+      "has": [
+        {
+          "type": "host",
+          "value": "app\\.zenstory\\.ai|app-preview\\.zenstory\\.ai|.*\\.vercel\\.app"
+        }
+      ]
+    },
+    {
+      "source": "/:path((?!api(?:/|$)|assets(?:/|$)|fonts(?:/|$)|_app(?:/|$)|1e4acbc11fe3407a8a641d69a13af696\\.txt$).*)",
+      "destination": "/_app/index.html",
+      "has": [
+        {
+          "type": "host",
+          "value": "app\\.zenstory\\.ai|app-preview\\.zenstory\\.ai|.*\\.vercel\\.app"
+        }
+      ]
+    }
+  ]
+}

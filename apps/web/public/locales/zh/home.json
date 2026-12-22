@@ -1,0 +1,195 @@
+{
+  "nav": {
+    "features": "功能",
+    "pricing": "订阅权益",
+    "login": "登录",
+    "getStarted": "免费创建项目",
+    "goDashboard": "进入工作台"
+  },
+  "hero": {
+    "badge": "面向小说与剧本的 AI 创作平台",
+    "titlePart1": "从灵感到连载，",
+    "titlePart2": "一套工具写完整部作品",
+    "description": "大纲、角色、设定和正文放在同一个项目里。和 AI 对话就能续写、改写章节，改错了也能退回之前的版本。",
+    "cta": "免费创建项目",
+    "secondaryCta": "查看演示",
+    "ctaSubtext": "注册即用 · 3 分钟上手"
+  },
+  "features": {
+    "cloudSave": "写作内容自动保存",
+    "multiDevice": "手机、电脑都能接着写",
+    "versionHistory": "改错了可退回旧版本"
+  },
+  "demo": {
+    "pause": "暂停演示",
+    "resume": "继续演示",
+    "projectName": "《天阙余烬》项目",
+    "autoSave": "自动保存",
+    "versionHistory": "版本历史",
+    "popular": "推荐",
+    "pauseAutoplay": "暂停轮播",
+    "resumeAutoplay": "继续轮播",
+    "scenes": {
+      "create": "整理项目上下文",
+      "suggest": "按上下文续写",
+      "edit": "审阅与回退"
+    },
+    "badge": "产品演示",
+    "progressLabel": "演示播放进度"
+  },
+  "whyChoose": {
+    "title": "为长篇写作准备的工具",
+    "subtitle": "从记下灵感到导出成稿，都在一个项目里完成",
+    "conversational": {
+      "title": "对话式创作",
+      "description": "像和朋友聊天一样自然地创作，AI 理解你的意图，帮你完善想法"
+    },
+    "context": {
+      "title": "深度理解上下文",
+      "description": "AI 记住你的角色卡、世界观和前文剧情，保持故事前后一致"
+    },
+    "multiType": {
+      "title": "多类型支持",
+      "description": "支持长篇小说、短篇故事和短剧剧本，按题材定制写作流程"
+    },
+    "privacy": {
+      "title": "隐私安全",
+      "description": "你的创作内容默认私密，不会用于模型训练，除非你明确授权"
+    },
+    "voiceInput": {
+      "title": "语音输入",
+      "description": "对着麦克风说出想法，自动转成文字发给 AI，省去打字。"
+    },
+    "materialUpload": {
+      "title": "素材库",
+      "description": "Pro：上传参考小说，拆出人物、设定和章节摘要，写作时附到对话里参考。"
+    },
+    "contextAware": {
+      "title": "AI 记住你的设定",
+      "description": "AI 写作时会参考你的角色、世界观和大纲，减少前后矛盾。"
+    },
+    "versionHistory": {
+      "title": "版本对比与回退",
+      "description": "查看历史版本，对比改动或恢复旧稿。"
+    },
+    "cloudSync": {
+      "title": "换设备接着写",
+      "description": "作品保存在云端，换台设备登录就能继续写。"
+    },
+    "export": {
+      "title": "导出正文",
+      "description": "把全部正文按章节顺序导出为 TXT 文件，方便投稿或备份。"
+    }
+  },
+  "projectTypes": {
+    "title": "选一种作品类型开始",
+    "subtitle": "每种类型都预设好目录结构和 AI 写作方式",
+    "novel": {
+      "name": "长篇连载小说",
+      "description": "适合 5 万字以上的连载，在同一项目里维护设定并逐章写作",
+      "features": [
+        "拖拽调整章节顺序",
+        "写作时引用角色卡与设定",
+        "引用素材库（Pro）",
+        "版本对比与回退"
+      ]
+    },
+    "short": {
+      "name": "中短篇小说",
+      "description": "适合 5000–20000 字的故事，集中完成构思、大纲和正文",
+      "features": [
+        "围绕冲突列大纲",
+        "快速写出关键场景",
+        "控制篇幅和节奏"
+      ]
+    },
+    "screenplay": {
+      "name": "短剧与网剧脚本",
+      "description": "按集规划剧情，跟踪角色变化，写成分场剧本",
+      "features": [
+        "分集大纲",
+        "角色成长线",
+        "分场剧本格式"
+      ]
+    },
+    "opening": "正在打开…"
+  },
+  "pricingTeaser": {
+    "title": "先免费开始，按需升级",
+    "viewPricing": "查看套餐权益",
+    "primaryCta": "免费创建项目",
+    "free": {
+      "badge": "免费",
+      "title": "每日 3 条 · 共 12 条免费 AI 消息",
+      "desc": "大纲、角色卡和正文放在同一项目里管理。"
+    },
+    "pro": {
+      "badge": "Pro",
+      "title": "按月或按年购买",
+      "desc": "AI 消息、项目和素材拆解额度见套餐对比。"
+    }
+  },
+  "cta": {
+    "title": "现在就开始你的下一部作品",
+    "subtitle": "3 分钟建好项目，把零散灵感写成完整的故事",
+    "button": "免费创建项目"
+  },
+  "footer": {
+    "copyright": "© {{year}} ZenStory",
+    "tagline": "陪你从灵感到完稿的 AI 写作工作台"
+  },
+  "preview": {
+    "projectFiles": "项目文件",
+    "worldBuilding": "世界观",
+    "characters": "角色卡",
+    "outline": "大纲",
+    "draft": "正文",
+    "currentFile": "第一章 · 废柴觉醒",
+    "assistant": "AI 助手",
+    "inputPlaceholder": "输入想法",
+    "sceneCreate": {
+      "content1": "青云山巅，云雾漫过石阶。林逸站在崖边，望着脚下深谷。",
+      "content2": "玉牌边角磨得发白，背面的裂纹却像新刻上去的。林逸伸手去接，指尖还未碰到，苏婉先收紧了手。",
+      "contextTitle": "本次对话可引用",
+      "ai": {
+        "input": "先读取项目文件，再续写这一章",
+        "response": "已读取当前章节及相关项目文件。",
+        "created": "上下文已就绪",
+        "desc": "当前文件、大纲、角色卡和世界观已加入本次对话。"
+      }
+    },
+    "sceneSuggest": {
+      "content1": "青云山巅，云雾漫过石阶。林逸站在崖边，望着脚下深谷。",
+      "content2": "三年前，他在觉醒仪式上被判定为废脉，从此再没踏进过内门。",
+      "content3": "身后忽然传来脚步声。苏婉拨开雾气，把一枚刻着林家旧纹的玉牌放在他面前。",
+      "ai": {
+        "input": "接着写，让苏婉带来一条新线索",
+        "response": "我会沿用当前章节和角色设定续写。",
+        "writing": "正在写入…",
+        "desc": "续写内容会直接写入当前章节。"
+      }
+    },
+    "sceneEdit": {
+      "version": "版本 12",
+      "original": "原段落",
+      "originalText": "苏婉从雾中走来，把玉牌递给林逸。",
+      "suggestion": "建议修改",
+      "suggestionText": "苏婉拨开雾气，把一枚刻着林家旧纹的玉牌放在林逸面前。",
+      "ai": {
+        "input": "把苏婉出场写得更具体",
+        "response": "已根据当前章节改写这一段。",
+        "updated": "修改待审阅",
+        "desc": "接受后保存新版本，也可以回到修改前的版本。"
+      }
+    }
+  },
+  "agentApi": {
+    "sectionLabel": "接入你的 AI 助手",
+    "badge": "新功能",
+    "title": "用 Claude Code 等 AI 助手直接写你的小说",
+    "subtitle": "在设置里创建 API 密钥，在终端用 ZenStory 命令行工具登录，再给 AI 助手装上 ZenStory 技能，Claude Code、Codex、OpenClaw 就能读写你的项目。",
+    "supportedAgents": "支持",
+    "cta": "创建 API 密钥",
+    "ctaAriaLabel": "去设置创建 API 密钥"
+  }
+}

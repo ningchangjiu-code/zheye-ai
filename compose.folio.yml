@@ -1,0 +1,62 @@
+name: zheye-local
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: folio
+      POSTGRES_DB: folio
+      POSTGRES_PASSWORD: ${FOLIO_DB_PASSWORD:?Start using Start.cmd}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U folio -d folio"]
+      interval: 4s
+      timeout: 5s
+      retries: 25
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--appendonly","yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  server:
+    build: ./apps/server
+    environment:
+      DATABASE_URL: postgresql://folio:${FOLIO_DB_PASSWORD}@postgres:5432/folio
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Start using Start.cmd}
+      APP_NAME: Zheye
+      LLM_PRIMARY_PROVIDER: deepseek
+      FOLIO_FREE_WRITING: "1"
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      FRONTEND_URL: http://localhost:5173
+      ZPAY_ENABLED: "false"
+      CREEM_ENABLED: "false"
+      VECTOR_EMBEDDINGS_ENABLED: "false"
+      ASYNC_VECTOR_INDEX_ENABLED: "false"
+    ports: ["127.0.0.1:8000:8080"]
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  web:
+    image: node:22-alpine
+    working_dir: /app
+    user: node
+    command: ["node","static-server.mjs"]
+    volumes:
+      - ./apps/web/dist:/app/dist:ro
+      - ./apps/web/scripts/static-server.mjs:/app/static-server.mjs:ro
+    ports: ["127.0.0.1:5173:8080"]
+    depends_on:
+      server: {condition: service_healthy}
+volumes:
+  pgdata:
+  redisdata:
+  uploads:

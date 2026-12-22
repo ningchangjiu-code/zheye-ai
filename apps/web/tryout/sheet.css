@@ -1,0 +1,64 @@
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.55 "Microsoft YaHei","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif}
+.fy-app{height:100dvh;display:flex;flex-direction:column;--accent-primary:157 32% 31%;--sub:hsl(var(--text-secondary));--rule:1px solid hsl(var(--separator-color));--paper:hsl(var(--bg-canvas));--tint:hsl(var(--accent-primary)/.12)}
+.dark .fy-app{--accent-primary:155 35% 75%}
+input,textarea,button{font:inherit;color:inherit;border:0;background:none;min-width:0;outline:none}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--sub);cursor:pointer;border-radius:8px;padding:8px;min-width:34px;min-height:34px}
+button:hover,button:focus-visible{color:var(--fy-ink);background:hsl(var(--bg-tertiary))}
+button:focus-visible,label:focus-within,.pad:focus-within{outline:1px solid var(--fy-ink)}
+button:disabled{opacity:.5;cursor:default}
+svg{width:17px;height:17px;stroke-width:1.65;flex-shrink:0}
+.fy-landscape{height:auto}
+header,h3,footer,nav,.pad>div,main,label,.row{display:flex;align-items:center}
+header{padding:0 24px;height:62px;gap:10px;position:relative;flex:none}
+i{display:inline-block;height:16px;width:1px;background:hsl(var(--separator-color));margin:0 9px}
+.book{width:9em;font-size:15px;font-weight:500}
+.space{flex:1}
+small,footer,.pad button,.entry button{font-size:12px;color:var(--sub)}
+main{flex:1;min-height:0;align-items:stretch}
+aside,article{display:flex;flex-direction:column;min-width:0;min-height:0}
+aside{background:hsl(var(--bg-rail));width:clamp(238px,19vw,344px)}
+#workbench-sidebar{border-right:var(--rule)}
+#workbench-chat{width:clamp(280px,25vw,440px);border-left:var(--rule)}
+h3{padding:0 14px 0 21px;min-height:58px;margin:0;gap:6px;font-size:15px;font-weight:600;letter-spacing:.06em}
+h3>svg, .sample small{color:var(--fy-mark)}
+label{margin:2px 15px 14px;padding:0 11px;height:38px;background:var(--paper);border:var(--rule);border-radius:8px;color:var(--sub);gap:5px;flex-shrink:0}
+label input{flex:1;width:55px}
+.files,section{flex:1;overflow:auto;min-height:0;padding:0 12px}
+.row{width:100%;justify-content:flex-start;gap:12px;color:inherit;min-height:44px;padding-inline:13px;margin-bottom:3px}
+.row>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.active{color:var(--fy-ink);background:var(--tint);font-weight:600}
+article{flex:1;align-items:center}
+.fy-title,.fy-copy{flex:none}
+.fy-title input{width:100%;padding:0}
+.fy-copy{flex:1;min-height:0;padding-bottom:10px}
+.fy-copy textarea{width:100%;height:100%;resize:none;padding:0;scrollbar-width:thin;scrollbar-color:hsl(var(--border-color)) transparent}
+footer{width:100%;padding:6px 22px;gap:6px;border-top:var(--rule)}
+section{padding:5px 22px}
+.entry{padding:16px 0;border-bottom:var(--rule);color:hsl(var(--text-primary));line-height:1.95}
+.entry p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 14px}
+.entry small{display:block;margin-bottom:14px;letter-spacing:.1em}
+.entry button{padding:4px 10px;background:var(--tint);color:var(--fy-ink);border-radius:18px}
+.pad{margin:15px 15px 0;padding:13px;border:1px solid hsl(var(--border-color));border-radius:14px;background:var(--paper)}
+.pad textarea{width:100%;height:80px;resize:none;line-height:1.8}
+.pad .quote{display:block;text-align:left;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--tint)}
+.pad .send{border-radius:50%;background:var(--fy-ink);color:var(--paper)}
+.pad .send:disabled{opacity:.46}
+.offline{display:block;text-align:center;padding:11px;font-size:11px}
+nav{border-top:var(--rule);justify-content:space-around;padding:6px}
+nav button{padding-inline:20px}
+output,.popover{position:absolute;border:var(--rule);box-shadow:0 4px 20px #1112;background:var(--paper);border-radius:10px;z-index:10}
+.popover{right:16px;top:52px;padding:8px;display:flex;align-items:center;gap:8px}
+output{bottom:65px;left:50%;transform:translateX(-50%);padding:10px 20px;white-space:nowrap}
+@media(max-width:849px){
+ .fy-app>header{height:55px;padding:0 12px;gap:3px}
+ .fy-app:not([data-tab=files]) #workbench-sidebar,.fy-app:not([data-tab=chat]) #workbench-chat,.fy-app:not([data-tab=editor]) article{display:none}
+ aside,#workbench-chat{width:100%}
+ .fy-logo{font-size:17px;gap:4px}.fy-mark{width:22px;height:22px}
+ header small,header i{display:none}
+ .book{width:30vw;padding-left:10px}
+ footer{padding:1px 14px}header button,footer button,nav button,h3 button{min-height:44px;min-width:42px}
+ .pad textarea{font-size:16px}
+ .fy-title{padding-top:24px}
+ .fy-title:before{margin-bottom:12px}
+}

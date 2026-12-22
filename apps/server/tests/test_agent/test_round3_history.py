@@ -1,0 +1,350 @@
+"""第三轮深度 review 回归测试：会话历史与提示装配（组 key: history）。
+
+覆盖两条确认缺陷：
+
+- #17 assistant 消息带 reasoning_content 时，status_cards 的历史回填被短路，
+  导致 request_clarification / iteration_exhausted 那一轮在回放给模型的历史里
+  彻底消失（AI 忘了自己问过什么）。
+- #22 `_get_folder_ids` 的「按子文件类型计数」启发式被一个放错位置的文件永久劫持，
+  AI 持续把新文件建到错误的根目录，且该偏差自我强化。
+"""
+
+import json
+from uuid import uuid4
+
+import pytest
+from sqlmodel import Session
+
+from agent.core.message_manager import MessageManager
+from models import ChatMessage, ChatSession, File, Project, User
+
+# ---------------------------------------------------------------------------
+# 公共夹具
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def round3_user(db_session: Session) -> User:
+    suffix = uuid4().hex[:8]
+    user = User(
+        email=f"round3-history-{suffix}@example.com",
+        username=f"round3_history_{suffix}",
+        hashed_password="hashed",
+        email_verified=True,
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+def _make_project(db_session: Session, owner_id: str, project_type: str) -> Project:
+    project = Project(
+        name=f"Round3 {project_type} {uuid4().hex[:6]}",
+        owner_id=owner_id,
+        project_type=project_type,
+    )
+    db_session.add(project)
+    db_session.commit()
+    db_session.refresh(project)
+    return project
+
+
+# ---------------------------------------------------------------------------
+# #17 status_cards 与 reasoning_content 共存
+# ---------------------------------------------------------------------------
+
+CLARIFICATION_CARD = {
+    "type": "workflow_stopped",
+    "reason": "clarification_needed",
+    "question": "主角视角用第一人称还是第三人称？",
+    "details": ["叙事视角", "时态"],
+}
+
+
+@pytest.mark.unit
+def test_load_loop_history_replays_status_only_turn_with_reasoning(
+    db_session: Session,
+    round3_user: User,
+):
+    """端到端：落库 → load_loop_history，单循环状态卡轮次即使有 reasoning_content 也必须仍在历史里。"""
+    from agent.loop.history import LOOP_ENGINE_METADATA_VALUE, load_loop_history
+
+    project = _make_project(db_session, round3_user.id, "novel")
+    chat_session = ChatSession(
+        user_id=round3_user.id,
+        project_id=project.id,
+        title="Round3 clarification",
+        is_active=True,
+        message_count=0,
+    )
+    db_session.add(chat_session)
+    db_session.commit()
+    db_session.refresh(chat_session)
+
+    db_session.add(
+        ChatMessage(session_id=chat_session.id, role="user", content="帮我写第一章")
+    )
+    db_session.add(
+        ChatMessage(
+            session_id=chat_session.id,
+            role="assistant",
+            content="",
+            reasoning_content="用户没说视角，需要先问清楚。",
+            message_metadata=json.dumps(
+                {"engine": LOOP_ENGINE_METADATA_VALUE, "status_cards": [CLARIFICATION_CARD]}
+            ),
+        )
+    )
+    db_session.commit()
+
+    loaded = load_loop_history(
+        db_session, project_id=project.id, user_id=round3_user.id, chat_session_id=chat_session.id
+    )
+    assert [m["role"] for m in loaded.items] == ["user", "assistant"]
+    assert "主角视角用第一人称还是第三人称？" in loaded.items[-1]["content"]
+    assert "用户没说视角" not in str(loaded.items)
+
+
+# ---------------------------------------------------------------------------
+# #22 根目录选取启发式
+# ---------------------------------------------------------------------------
+
+
+def _add_novel_root_folders(db_session: Session, project_id: str) -> None:
+    """按 novel 模板创建 5 个空的根目录（确定性 id + 规范标题）。"""
+    specs = [
+        ("lore-folder", "设定"),
+        ("character-folder", "角色"),
+        ("material-folder", "素材"),
+        ("outline-folder", "大纲"),
+        ("draft-folder", "正文"),
+    ]
+    for order, (suffix, title) in enumerate(specs):
+        db_session.add(
+            File(
+                id=f"{project_id}-{suffix}",
+                project_id=project_id,
+                title=title,
+                file_type="folder",
+                parent_id=None,
+                order=order,
+            )
+        )
+    db_session.commit()
+
+
+def test_folder_ids_not_hijacked_by_single_misplaced_file(
+    db_session: Session,
+    round3_user: User,
+):
+    """路径 A：一个错放在「设定」下的角色卡不得劫持 character 占位符。"""
+    project = _make_project(db_session, round3_user.id, "novel")
+    _add_novel_root_folders(db_session, project.id)
+
+    db_session.add(
+        File(
+            id=f"{project.id}-stray-character",
+            project_id=project.id,
+            title="被放错位置的角色卡",
+            file_type="character",
+            parent_id=f"{project.id}-lore-folder",
+            order=0,
+        )
+    )
+    db_session.commit()
+
+    manager = MessageManager(project_id=project.id, user_id=round3_user.id)
+    folder_ids = manager._get_folder_ids(  # noqa: SLF001
+        session=db_session,
+        project_type="novel",
+    )
+
+    assert folder_ids["character"] == f"{project.id}-character-folder"
+    assert folder_ids["lore"] == f"{project.id}-lore-folder"
+
+
+def test_folder_ids_survive_nested_drafts_plus_stray_draft(
+    db_session: Session,
+    round3_user: User,
+):
+    """路径 B：正文按卷分子目录（根级 draft 计数为 0）+ 大纲下一个散落草稿。"""
+    project = _make_project(db_session, round3_user.id, "novel")
+    _add_novel_root_folders(db_session, project.id)
+
+    db_session.add(
+        File(
+            id=f"{project.id}-volume-1",
+            project_id=project.id,
+            title="第一卷",
+            file_type="folder",
+            parent_id=f"{project.id}-draft-folder",
+            order=0,
+        )
+    )
+    db_session.commit()
+
+    for index in range(5):
+        db_session.add(
+            File(
+                id=f"{project.id}-chapter-{index}",
+                project_id=project.id,
+                title=f"第{index + 1}章",
+                file_type="draft",
+                parent_id=f"{project.id}-volume-1",
+                order=index,
+            )
+        )
+    db_session.add(
+        File(
+            id=f"{project.id}-stray-draft",
+            project_id=project.id,
+            title="散落的草稿",
+            file_type="draft",
+            parent_id=f"{project.id}-outline-folder",
+            order=9,
+        )
+    )
+    db_session.commit()
+
+    manager = MessageManager(project_id=project.id, user_id=round3_user.id)
+    folder_ids = manager._get_folder_ids(  # noqa: SLF001
+        session=db_session,
+        project_type="novel",
+    )
+
+    assert folder_ids["draft"] == f"{project.id}-draft-folder"
+    assert folder_ids["outline"] == f"{project.id}-outline-folder"
+
+
+def test_folder_ids_material_folder_not_hijacked_by_snippet_elsewhere(
+    db_session: Session,
+    round3_user: User,
+):
+    """material 期望的子类型是 snippet，素材目录里通常是 document，同样会被劫持。"""
+    project = _make_project(db_session, round3_user.id, "novel")
+    _add_novel_root_folders(db_session, project.id)
+
+    db_session.add(
+        File(
+            id=f"{project.id}-material-doc",
+            project_id=project.id,
+            title="参考资料",
+            file_type="document",
+            parent_id=f"{project.id}-material-folder",
+            order=0,
+        )
+    )
+    db_session.add(
+        File(
+            id=f"{project.id}-stray-snippet",
+            project_id=project.id,
+            title="错放的片段",
+            file_type="snippet",
+            parent_id=f"{project.id}-outline-folder",
+            order=1,
+        )
+    )
+    db_session.commit()
+
+    manager = MessageManager(project_id=project.id, user_id=round3_user.id)
+    folder_ids = manager._get_folder_ids(  # noqa: SLF001
+        session=db_session,
+        project_type="novel",
+    )
+
+    assert folder_ids["material"] == f"{project.id}-material-folder"
+
+
+def test_folder_ids_still_recover_unrecognizable_legacy_folder(
+    db_session: Session,
+    round3_user: User,
+):
+    """兜底路径保留：标题无法识别、也没有规范目录时，仍认「装着该类型文件」的目录。"""
+    project = _make_project(db_session, round3_user.id, "novel")
+    legacy_id = "legacy-unnamed-root"
+    db_session.add(
+        File(
+            id=legacy_id,
+            project_id=project.id,
+            title="我的小本本",
+            file_type="folder",
+            parent_id=None,
+            order=0,
+        )
+    )
+    db_session.commit()
+
+    for index in range(3):
+        db_session.add(
+            File(
+                id=f"legacy-character-{index}",
+                project_id=project.id,
+                title=f"角色{index}",
+                file_type="character",
+                parent_id=legacy_id,
+                order=index,
+            )
+        )
+    db_session.commit()
+
+    manager = MessageManager(project_id=project.id, user_id=round3_user.id)
+    folder_ids = manager._get_folder_ids(  # noqa: SLF001
+        session=db_session,
+        project_type="novel",
+    )
+
+    assert folder_ids["character"] == legacy_id
+    # 没有任何信号的类型回退到确定性 id
+    assert folder_ids["draft"] == f"{project.id}-draft-folder"
+
+
+def test_folder_ids_use_stable_created_at_id_tie_break_when_both_are_canonical(
+    db_session: Session,
+    round3_user: User,
+):
+    """两个目录都规范（确定性 id vs 同名旧目录）时，按不可变的 (created_at, id) 决胜，
+    不受中途写入/移动子文件影响，避免翻转 folder_ids 击穿 system_prompt_sha256。"""
+    from datetime import datetime, timedelta
+
+    project = _make_project(db_session, round3_user.id, "novel")
+    _add_novel_root_folders(db_session, project.id)
+
+    legacy_id = "legacy-character-root"
+    db_session.add(
+        File(
+            id=legacy_id,
+            project_id=project.id,
+            title="角色",
+            file_type="folder",
+            parent_id=None,
+            order=9,
+            created_at=datetime(2020, 1, 1, 0, 0, 0),
+        )
+    )
+    db_session.commit()
+
+    manager = MessageManager(project_id=project.id, user_id=round3_user.id)
+    assert manager._get_folder_ids(session=db_session, project_type="novel")["character"] == legacy_id  # noqa: SLF001
+
+    # Adding children to the later-created deterministic folder must not flip the winner.
+    db_session.add(
+        File(
+            id="det-character-child",
+            project_id=project.id,
+            title="李妍",
+            file_type="character",
+            parent_id=f"{project.id}-character-folder",
+            order=0,
+            created_at=datetime(2026, 1, 1, 0, 0, 0) + timedelta(minutes=1),
+        )
+    )
+    db_session.commit()
+
+    folder_ids = manager._get_folder_ids(  # noqa: SLF001
+        session=db_session,
+        project_type="novel",
+    )
+
+    assert folder_ids["character"] == legacy_id

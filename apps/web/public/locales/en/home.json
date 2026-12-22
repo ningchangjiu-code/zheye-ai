@@ -1,0 +1,195 @@
+{
+  "nav": {
+    "features": "Features",
+    "pricing": "Pricing",
+    "login": "Log in",
+    "getStarted": "Create a Free Project",
+    "goDashboard": "Go to Dashboard"
+  },
+  "hero": {
+    "badge": "AI Writing Platform for Fiction and Scripts",
+    "titlePart1": "From First Idea to Final Chapter,",
+    "titlePart2": "One Workspace for the Whole Book",
+    "description": "Keep outlines, characters, world notes, and chapters in one project. Chat with AI to continue or rewrite chapters, and go back to an earlier version if an edit goes wrong.",
+    "cta": "Create a Free Project",
+    "secondaryCta": "View Demo",
+    "ctaSubtext": "Ready after sign-up · Start in 3 minutes"
+  },
+  "features": {
+    "cloudSave": "Your writing saves automatically",
+    "multiDevice": "Pick up on phone or computer",
+    "versionHistory": "Undo edits with earlier versions"
+  },
+  "demo": {
+    "pause": "Pause demo",
+    "resume": "Resume demo",
+    "projectName": "Project: The Saltmarsh Letters",
+    "autoSave": "Auto Save",
+    "versionHistory": "Version History",
+    "popular": "Recommended",
+    "pauseAutoplay": "Pause",
+    "resumeAutoplay": "Resume",
+    "scenes": {
+      "create": "Load project context",
+      "suggest": "Draft with context",
+      "edit": "Review and restore"
+    },
+    "badge": "Product demo",
+    "progressLabel": "Demo playback progress"
+  },
+  "whyChoose": {
+    "title": "Tools built for long-form writing",
+    "subtitle": "From first idea to exported manuscript, all in one project",
+    "conversational": {
+      "title": "Conversational Creation",
+      "description": "Create as naturally as chatting with a friend. AI understands your intent and helps refine your ideas."
+    },
+    "context": {
+      "title": "Deep Context Understanding",
+      "description": "AI remembers your character sheets, worldbuilding, and plot to maintain story consistency."
+    },
+    "multiType": {
+      "title": "Multi-format Support",
+      "description": "Whether it's novels, short stories, or screenplays, handle them all with ease."
+    },
+    "privacy": {
+      "title": "Privacy & Security",
+      "description": "Your content is private by default and is not used for model training unless you explicitly opt in."
+    },
+    "voiceInput": {
+      "title": "Voice Input",
+      "description": "Speak your idea and it becomes text for the AI, no typing needed."
+    },
+    "materialUpload": {
+      "title": "Materials Library",
+      "description": "Pro: upload a reference novel and break out characters, settings and chapter summaries to attach while you write."
+    },
+    "contextAware": {
+      "title": "AI Remembers Your Story",
+      "description": "The AI reads your characters, world notes, and outline while writing, which cuts down on contradictions."
+    },
+    "versionHistory": {
+      "title": "Compare and Restore Versions",
+      "description": "View version history, compare changes, or restore an earlier draft."
+    },
+    "cloudSync": {
+      "title": "Continue on Any Device",
+      "description": "Your work is stored online. Log in on another device and keep writing."
+    },
+    "export": {
+      "title": "Export Your Manuscript",
+      "description": "Export all chapters in order as a TXT file for submission or backup."
+    }
+  },
+  "projectTypes": {
+    "title": "Pick a project type to start",
+    "subtitle": "Each type comes with a ready folder structure and matching AI writing style",
+    "novel": {
+      "name": "Long-form Novel",
+      "description": "For serials over 50k words, with world notes and chapters kept in one project",
+      "features": [
+        "Drag to reorder chapters",
+        "Reference character sheets and world notes",
+        "Use your Materials Library (Pro)",
+        "Compare and restore versions"
+      ]
+    },
+    "short": {
+      "name": "Short Story",
+      "description": "For 5k–20k word stories, with planning, outlining, and drafting in one focused project",
+      "features": [
+        "Outline around the conflict",
+        "Draft key scenes fast",
+        "Keep length and pacing in check"
+      ]
+    },
+    "screenplay": {
+      "name": "Short Drama and Web Series Scripts",
+      "description": "Plan episode by episode, track character arcs, and write scene-by-scene scripts",
+      "features": [
+        "Episode outlines",
+        "Character arcs",
+        "Scene-by-scene script format"
+      ]
+    },
+    "opening": "Opening…"
+  },
+  "pricingTeaser": {
+    "title": "Start free, upgrade when needed",
+    "viewPricing": "View plans",
+    "primaryCta": "Create a Free Project",
+    "free": {
+      "badge": "Free",
+      "title": "3 AI messages/day · 12 free total",
+      "desc": "Keep outlines, character sheets, and drafts together in one project."
+    },
+    "pro": {
+      "badge": "Pro",
+      "title": "Monthly or yearly plans",
+      "desc": "Compare the AI message, project, and material analysis allowances."
+    }
+  },
+  "cta": {
+    "title": "Start your next story today",
+    "subtitle": "Set up a project in 3 minutes and turn scattered ideas into a finished story",
+    "button": "Create a Free Project"
+  },
+  "footer": {
+    "copyright": "© {{year}} ZenStory",
+    "tagline": "Put AI in your creative production line"
+  },
+  "preview": {
+    "projectFiles": "Project Files",
+    "worldBuilding": "Worldbuilding",
+    "characters": "Character Sheets",
+    "outline": "Outline",
+    "draft": "Manuscript",
+    "currentFile": "Chapter 1 · Low Tide",
+    "assistant": "AI Assistant",
+    "inputPlaceholder": "Enter an idea",
+    "sceneCreate": {
+      "content1": "Fog rolled over the stone steps of the harbor wall. Wren Hale stood at the edge and watched the tide pull away from the moorings.",
+      "content2": "The brass key was worn smooth, but the scratch across its bow looked new. Wren reached for it. Before her fingers touched it, Ada closed her hand.",
+      "contextTitle": "Available to this conversation",
+      "ai": {
+        "input": "Read the project files, then continue this chapter",
+        "response": "I have loaded the current chapter and related project files.",
+        "created": "Context ready",
+        "desc": "The current file, outline, character sheets, and world notes are available in this conversation."
+      }
+    },
+    "sceneSuggest": {
+      "content1": "Fog rolled over the stone steps of the harbor wall. Wren Hale stood at the edge and watched the tide pull away from the moorings.",
+      "content2": "Three winters earlier, the harbor board had struck her name from the pilots' roll. She had not set foot on the quay since.",
+      "content3": "Footsteps sounded behind her. Ada stepped out of the fog and set a brass key stamped with the old Hale crest in front of her.",
+      "ai": {
+        "input": "Continue with Ada bringing a new clue",
+        "response": "I will continue from the current chapter and character context.",
+        "writing": "Writing to file…",
+        "desc": "The continuation is written directly to the current chapter."
+      }
+    },
+    "sceneEdit": {
+      "version": "Version 12",
+      "original": "Original paragraph",
+      "originalText": "Ada came out of the fog and handed the brass key to Wren.",
+      "suggestion": "Suggested edit",
+      "suggestionText": "Ada stepped out of the fog and set a brass key stamped with the old Hale crest in front of her.",
+      "ai": {
+        "input": "Make Ada’s entrance more specific",
+        "response": "I rewrote the paragraph using the current chapter.",
+        "updated": "Edit ready for review",
+        "desc": "Accept to save a new version, or return to the version before this edit."
+      }
+    }
+  },
+  "agentApi": {
+    "sectionLabel": "Connect your AI assistant",
+    "badge": "New",
+    "title": "Write your novel from Claude Code and other AI assistants",
+    "subtitle": "Create an API key in Settings, sign in with the ZenStory CLI from your terminal and install the ZenStory skill for your agent — then Claude Code, Codex or OpenClaw can read and edit your projects.",
+    "supportedAgents": "Works with",
+    "cta": "Create API key",
+    "ctaAriaLabel": "Go to Settings to create an API key"
+  }
+}

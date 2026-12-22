@@ -1,0 +1,635 @@
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate, useLocation, Outlet, Link } from "react-router-dom";
+import {
+  Home, LogOut, Menu, X, Zap, Library, FolderOpen
+} from "../components/icons";
+import {
+  ChevronDown,
+  CreditCard,
+  Languages,
+  Mail,
+  Moon,
+  Settings,
+  Shield,
+  Sun,
+} from "lucide-react";
+import { Logo, LogoMark } from "../components/Logo";
+import { IconButton } from "../components/ui/IconButton";
+import { useAuth } from "../contexts/AuthContext";
+import { useTheme } from "../contexts/ThemeContext";
+import { useIsMobile, useIsTablet, useIsDesktop } from "../hooks/useMediaQuery";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import type { SettingsTab } from "../components/SettingsDialog";
+
+const SettingsDialog = lazy(() =>
+  import("../components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+);
+import { UserAvatar } from "../components/UserMenu";
+import {
+  LOCALE_LANGUAGES,
+  LOCALE_METADATA,
+  normalizeLocale,
+  switchLocale,
+  type SupportedLocale,
+} from "../lib/i18n-helpers";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "../config/support";
+import { getUserDisplayName } from "../lib/userDisplayName";
+
+// Sidebar navigation items - will be dynamic based on language
+const NAV_ITEMS = [
+  { id: "home", icon: Home, labelKey: "nav.home", path: "/dashboard" },
+  { id: "projects", icon: FolderOpen, labelKey: "nav.projects", path: "/dashboard/projects" },
+  { id: "materials", icon: Library, labelKey: "nav.materials", path: "/dashboard/materials" },
+  { id: "skills", icon: Zap, labelKey: "nav.skills", path: "/dashboard/skills" },
+  { id: "billing", icon: CreditCard, labelKey: "nav.billing", path: "/dashboard/billing" },
+];
+
+/** Account-menu segmented switches: icon and text segments share one 28px height. */
+const SEGMENT_CLASS =
+  "inline-flex h-7 min-w-7 items-center justify-center px-2 rounded text-xs transition-colors";
+
+/** The selected destination gets a pale tint in the chosen accent hue. */
+const NAV_ACTIVE_CLASS = "bg-[hsl(var(--accent-primary)/0.08)] text-[hsl(var(--accent-primary))]";
+
+// Inner Dashboard component that uses mobile context
+function DashboardContent() {
+  const { t, i18n } = useTranslation(['dashboard', 'settings']);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [location.pathname]);
+  const { user, logout } = useAuth();
+  const displayName = getUserDisplayName(user);
+  const { theme, setTheme } = useTheme();
+
+  // Mobile and desktop detection
+  const isMobile = useIsMobile();
+  const isTablet = useIsTablet();
+  const isDesktop = useIsDesktop();
+
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
+  const { isMounted: isMobileMenuMounted, isExiting: isMobileMenuExiting } = useAnimatedPresence(
+    isMobile && showMobileMenu,
+    150,
+  );
+  const mobileMenuRef = useRef<HTMLElement | null>(null);
+  const mobileMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const { isMounted: isSettingsMounted } = useAnimatedPresence(showSettings, 180);
+  const [settingsDefaultTab, setSettingsDefaultTab] = useState<string | undefined>(undefined);
+
+  // Deep-link: auto-open settings to a specific tab via location.state.openSettingsTab
+  useEffect(() => {
+    const state = location.state as { openSettingsTab?: string } | null;
+    if (state?.openSettingsTab) {
+      setSettingsDefaultTab(state.openSettingsTab); // eslint-disable-line react-hooks/set-state-in-effect
+      setShowSettings(true);
+      navigate(location.pathname, { replace: true, state: {} });
+    }
+  }, [location.state, navigate, location.pathname]);
+  const [showUserPanel, setShowUserPanel] = useState(false);
+  const { isMounted: isUserPanelMounted, isExiting: isUserPanelExiting } = useAnimatedPresence(showUserPanel, 130);
+  const userPanelRef = useRef<HTMLDivElement | null>(null);
+  const userPanelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const currentLanguage: SupportedLocale = normalizeLocale(i18n.resolvedLanguage || i18n.language);
+  const quickSettingsLabel = t('dashboard:userPanel.quickSettings');
+  const openUserPanelLabel = t('dashboard:userPanel.openPanel');
+  const openSettingsLabel = t('dashboard:userPanel.openSettings');
+  const adminPanelLabel = t('dashboard:userPanel.adminPanel');
+  const contactSupportLabel = t('dashboard:userPanel.contactSupport');
+  const navItems = NAV_ITEMS;
+
+  // Determine active nav based on current route
+  const getActiveNav = () => {
+    if (location.pathname === "/dashboard/projects") return "projects";
+    if (location.pathname === "/dashboard/materials") return "materials";
+    if (location.pathname === "/dashboard/skills") return "skills";
+    if (location.pathname.startsWith("/dashboard/billing")) return "billing";
+    return "home";
+  };
+  const activeNav = getActiveNav();
+
+
+  const handleLogout = () => {
+    logout();
+    setShowUserPanel(false);
+    setShowMobileMenu(false);
+    navigate("/");
+  };
+
+  const handleThemeSwitch = (nextTheme: 'dark' | 'light') => {
+    setTheme(nextTheme);
+  };
+
+  const handleLanguageSwitch = (lang: SupportedLocale) =>
+    switchLocale(i18n, currentLanguage, lang);
+
+  const handleOpenSettings = () => {
+    setShowSettings(true);
+    setShowUserPanel(false);
+    setShowMobileMenu(false);
+  };
+
+  const handleOpenAdmin = () => {
+    setShowUserPanel(false);
+    setShowMobileMenu(false);
+    navigate('/admin');
+  };
+
+  useEffect(() => {
+    if (!showUserPanel) return;
+
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      const clickedPanel = userPanelRef.current?.contains(target);
+      const clickedTrigger = userPanelTriggerRef.current?.contains(target);
+
+      if (!clickedPanel && !clickedTrigger) {
+        setShowUserPanel(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowUserPanel(false);
+        userPanelTriggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [showUserPanel]);
+
+  useEffect(() => {
+    if (!showMobileMenu) return;
+
+    const menuTrigger = mobileMenuTriggerRef.current;
+    mobileMenuRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowMobileMenu(false);
+    };
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('keydown', handleEscape);
+      menuTrigger?.focus();
+    };
+  }, [showMobileMenu]);
+
+  const renderUserPanel = (alignment: 'desktop' | 'tablet') => (
+    <div
+      ref={userPanelRef}
+      aria-hidden={isUserPanelExiting ? true : undefined}
+      inert={isUserPanelExiting ? true : undefined}
+      className={`absolute w-72 rounded-2xl border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-secondary))] shadow-xl z-[1200] p-3 space-y-3 origin-bottom-left ${
+        isUserPanelExiting ? 'pointer-events-none' : 'pointer-events-auto'
+      } ${
+        alignment === 'desktop'
+          ? `left-0 bottom-full mb-3 ${isUserPanelExiting ? 'motion-popover-exit-up' : 'motion-popover-enter-up'}`
+          : `left-full ml-2 bottom-0 ${isUserPanelExiting ? 'motion-popover-exit-right' : 'motion-popover-enter-right'}`
+      }`}
+    >
+      <div className="flex items-center gap-3 rounded-xl border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-tertiary)/0.45)] p-2.5">
+        <UserAvatar
+          username={displayName || t('common:userFallback')}
+          avatarUrl={user?.avatar_url}
+          size={36}
+        />
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
+            {displayName || t('common:userFallback')}
+          </div>
+          <div className="text-xs text-[hsl(var(--text-secondary))] truncate">
+            {user?.email || ""}
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-[hsl(var(--border-color))] p-2.5 space-y-2">
+        <div className="text-[11px] uppercase tracking-wide font-semibold text-[hsl(var(--text-tertiary))]">
+          {quickSettingsLabel}
+        </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-xs text-[hsl(var(--text-secondary))] flex items-center gap-1.5">
+            <Sun className="w-3.5 h-3.5" />
+            {t('settings:theme.mode')}
+          </div>
+          <div className="relative grid grid-cols-2 rounded-lg border border-[hsl(var(--border-color))] p-0.5 bg-[hsl(var(--bg-primary))]">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded bg-[hsl(var(--accent-primary)/0.18)] motion-tab-indicator"
+              style={{ transform: `translate3d(${theme === 'light' ? '100%' : '0%'}, 0, 0)` }}
+            />
+            <button
+              onClick={() => handleThemeSwitch('dark')}
+              aria-label={t('settings:theme.dark')}
+              className={`relative z-10 ${SEGMENT_CLASS} ${
+                theme === 'dark'
+                  ? 'text-[hsl(var(--accent-primary))]'
+                  : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'
+              }`}
+              title={t('settings:theme.dark')}
+            >
+              <Moon className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => handleThemeSwitch('light')}
+              aria-label={t('settings:theme.light')}
+              className={`relative z-10 ${SEGMENT_CLASS} ${
+                theme === 'light'
+                  ? 'text-[hsl(var(--accent-primary))]'
+                  : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'
+              }`}
+              title={t('settings:theme.light')}
+            >
+              <Sun className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <label
+            htmlFor={`dashboard-quick-language-${alignment}`}
+            className="text-xs text-[hsl(var(--text-secondary))] flex items-center gap-1.5 shrink-0"
+          >
+            <Languages className="w-3.5 h-3.5" />
+            {t('settings:language.label')}
+          </label>
+          <select
+            id={`dashboard-quick-language-${alignment}`}
+            value={currentLanguage}
+            onChange={(event) => {
+              void handleLanguageSwitch(event.target.value as SupportedLocale);
+            }}
+            aria-label={t('settings:language.label')}
+            data-testid="dashboard-quick-language-select"
+            className="max-w-[144px] rounded-lg border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-primary))] px-2 py-1 text-xs text-[hsl(var(--text-primary))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--accent-primary)/0.6)]"
+          >
+            {LOCALE_LANGUAGES.map((code) => (
+              <option key={code} value={code}>
+                {LOCALE_METADATA[code].nativeName}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        <button
+          onClick={handleOpenSettings}
+          data-testid="dashboard-open-settings-button"
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+        >
+          <Settings className="w-4 h-4" />
+          {openSettingsLabel}
+        </button>
+
+        {user?.is_superuser && (
+          <button
+            onClick={handleOpenAdmin}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+          >
+            <Shield className="w-4 h-4" />
+            {adminPanelLabel}
+          </button>
+        )}
+
+        <a
+          href={SUPPORT_MAILTO}
+          data-testid="dashboard-contact-support-link"
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+        >
+          <Mail className="w-4 h-4 shrink-0" />
+          <span className="flex flex-col min-w-0">
+            <span>{contactSupportLabel}</span>
+            <span className="text-xs text-[hsl(var(--text-secondary))] truncate">{SUPPORT_EMAIL}</span>
+          </span>
+        </a>
+
+        <button
+          onClick={handleLogout}
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-[hsl(var(--error-text))] hover:bg-[hsl(var(--error)/0.1)] transition-colors"
+        >
+          <LogOut className="w-4 h-4" />
+          {t('nav.logout')}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="viewport-shell dashboard-shell h-dvh min-h-0 overflow-hidden bg-[hsl(var(--bg-primary))] flex">
+      {/* Tablet: Collapsed Sidebar (icons only) */}
+      {isTablet && (
+        <aside className="w-20 flex-shrink-0 bg-[hsl(var(--bg-secondary))] border-r border-[hsl(var(--border-color))] flex flex-col h-full min-h-0 z-40">
+          {/* Logo */}
+          <div className="h-16 flex items-center justify-center">
+            <LogoMark className="w-7 h-7" />
+          </div>
+
+          {/* Navigation */}
+          <nav className="flex-1 p-2 space-y-1">
+            {navItems.map((item) => (
+              <Link
+                key={item.id}
+                to={item.path}
+                aria-label={t(item.labelKey)}
+                aria-current={activeNav === item.id ? "page" : undefined}
+                onClick={() => { setShowMobileMenu(false); setShowUserPanel(false); }}
+                className={`w-full flex items-center justify-center gap-2 px-2 py-3 rounded-lg transition-[background-color,color,transform] duration-[var(--duration-instant)] ease-[var(--ease-standard)] active:scale-[0.97] motion-reduce:active:scale-100 touch-target ${
+                  activeNav === item.id
+                    ? NAV_ACTIVE_CLASS
+                    : "text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))]"
+                }`}
+                title={t(item.labelKey)}
+              >
+                <item.icon className="w-5 h-5" />
+              </Link>
+            ))}
+
+          </nav>
+
+          {/* User Info */}
+          <div className="p-2 border-t border-[hsl(var(--border-color))] relative">
+            <div className="flex items-center justify-center">
+              <button
+                ref={userPanelTriggerRef}
+                type="button"
+                aria-expanded={showUserPanel}
+                aria-haspopup="true"
+                onClick={() => setShowUserPanel((prev) => !prev)}
+                data-testid="dashboard-user-panel-toggle"
+                className="w-full flex flex-col items-center justify-center gap-1 px-2 py-2.5 rounded-lg text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))] transition-[background-color,color,transform] duration-[var(--duration-instant)] ease-[var(--ease-standard)] active:scale-[0.97] motion-reduce:active:scale-100"
+                title={openUserPanelLabel}
+                aria-label={openUserPanelLabel}
+              >
+                <UserAvatar
+                  username={displayName || t('common:userFallback')}
+                  avatarUrl={user?.avatar_url}
+                  size={32}
+                />
+                <ChevronDown
+                  className={`w-3.5 h-3.5 motion-chevron ${showUserPanel ? 'rotate-180' : ''}`}
+                />
+              </button>
+            </div>
+            {isUserPanelMounted && (
+              renderUserPanel('tablet')
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Desktop: Full Sidebar */}
+      {isDesktop && (
+        <aside className="w-60 flex-shrink-0 bg-[hsl(var(--bg-secondary))] border-r border-[hsl(var(--border-color))] flex flex-col h-full min-h-0 z-40">
+          {/* Logo */}
+          <div className="h-16 px-5 flex items-center">
+            <Logo className="h-8 w-auto" />
+          </div>
+
+          {/* Navigation */}
+          <nav className="flex-1 px-3 py-4 space-y-1">
+            {navItems.map((item) => (
+              <Link
+                key={item.id}
+                to={item.path}
+                aria-label={t(item.labelKey)}
+                aria-current={activeNav === item.id ? "page" : undefined}
+                onClick={() => { setShowMobileMenu(false); setShowUserPanel(false); }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-[background-color,color,transform] duration-[var(--duration-instant)] ease-[var(--ease-standard)] active:scale-[0.985] motion-reduce:active:scale-100 ${
+                  activeNav === item.id
+                    ? NAV_ACTIVE_CLASS
+                    : "text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))]"
+                }`}
+              >
+                <item.icon className="w-4 h-4" />
+                {t(item.labelKey)}
+              </Link>
+            ))}
+
+          </nav>
+
+        {/* User Info */}
+        <div className="p-3 border-t border-[hsl(var(--border-color))] relative">
+          <button
+            ref={userPanelTriggerRef}
+            type="button"
+            aria-expanded={showUserPanel}
+            aria-haspopup="true"
+            onClick={() => setShowUserPanel((prev) => !prev)}
+            data-testid="dashboard-user-panel-toggle"
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-xl border-transparent! border hover:bg-[hsl(var(--bg-tertiary)/0.45)] transition-[background-color,transform] duration-[var(--duration-instant)] ease-[var(--ease-standard)] active:scale-[0.985] motion-reduce:active:scale-100"
+            title={openUserPanelLabel}
+            aria-label={openUserPanelLabel}
+          >
+            <UserAvatar
+              username={displayName || t('common:userFallback')}
+              avatarUrl={user?.avatar_url}
+              size={32}
+            />
+            <div className="flex-1 min-w-0 text-left">
+              <div className="text-sm font-medium text-[hsl(var(--text-primary))] truncate">
+                {displayName}
+              </div>
+              <div className="text-xs text-[hsl(var(--text-secondary))] truncate">
+                {user?.email || ""}
+              </div>
+            </div>
+            <ChevronDown className={`w-4 h-4 text-[hsl(var(--text-secondary))] motion-chevron ${showUserPanel ? 'rotate-180' : ''}`} />
+          </button>
+          {isUserPanelMounted && renderUserPanel('desktop')}
+        </div>
+      </aside>
+      )}
+
+      {/* Main Content */}
+      <main ref={mainRef} className={`ui-sans-headings flex-1 min-w-0 min-h-0 ${isMobile && showMobileMenu ? "overflow-hidden" : "overflow-auto"}`} style={{ scrollbarGutter: 'stable' }}>
+        {/* Mobile Header */}
+        {isMobile && (
+          <header className="h-12 bg-[hsl(var(--bg-secondary))] flex items-center px-4 justify-between shrink-0 shadow-sm sticky top-0 z-30">
+            {/* Left: Logo */}
+            <div className="flex items-center">
+              <Logo className="h-7 w-auto" />
+            </div>
+
+            {/* Right: Menu Button */}
+            <div className="flex items-center gap-1">
+              <IconButton
+                ref={mobileMenuTriggerRef}
+                onClick={() => setShowMobileMenu(!showMobileMenu)}
+                label={showMobileMenu ? t('common:nav.closeMenu') : t('common:nav.openMenu')}
+                title=""
+                aria-expanded={showMobileMenu}
+                aria-controls="dashboard-mobile-navigation"
+                size="touch"
+                tone="strong"
+                className="-mr-2"
+                icon={showMobileMenu ? (
+                  <X key="close" className="w-5 h-5 motion-icon-pop" />
+                ) : (
+                  <Menu key="open" className="w-5 h-5 motion-icon-pop" />
+                )}
+              />
+            </div>
+          </header>
+        )}
+
+        {/* Mobile Dropdown Menu */}
+        {isMobileMenuMounted && (
+          <nav
+            ref={mobileMenuRef}
+            id="dashboard-mobile-navigation"
+            aria-label={t('common:nav.mobileMenu')}
+            aria-hidden={isMobileMenuExiting ? true : undefined}
+            inert={isMobileMenuExiting ? true : undefined}
+            className={`fixed top-12 left-0 right-0 max-h-[calc(100dvh-48px)] overflow-y-auto bg-[hsl(var(--bg-secondary))] border-b border-[hsl(var(--separator-color))] shadow-lg z-40 ${
+              isMobileMenuExiting ? "motion-sheet-down-exit pointer-events-none" : "motion-sheet-down"
+            }`}
+          >
+            <div className="flex flex-col p-2 gap-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeNav === item.id;
+                return (
+                  <Link
+                    key={item.id}
+                    to={item.path}
+                    onClick={() => { setShowMobileMenu(false); setShowUserPanel(false); }}
+                    aria-current={isActive ? "page" : undefined}
+                    data-testid={`dashboard-mobile-nav-${item.id}`}
+                    className={`flex min-h-11 items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left ${
+                      isActive
+                        ? NAV_ACTIVE_CLASS
+                        : "text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]"
+                    }`}
+                  >
+                    <Icon size={18} />
+                    {t(item.labelKey)}
+                  </Link>
+                );
+              })}
+
+              <div className="h-px bg-[hsl(var(--separator-color))] my-1" />
+
+              {/* User section in mobile menu */}
+              <div className="flex items-center gap-3 px-3 py-2">
+                <UserAvatar
+                  username={displayName || t('common:userFallback')}
+                  avatarUrl={user?.avatar_url}
+                  size={32}
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-[hsl(var(--text-primary))] truncate">
+                    {displayName}
+                  </div>
+                  <div className="text-xs text-[hsl(var(--text-secondary))] truncate">
+                    {user?.email || ""}
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 px-3 pb-2">
+                <button
+                  onClick={() => handleThemeSwitch(theme === 'dark' ? 'light' : 'dark')}
+                  aria-label={t('common:a11y.toggleTheme')}
+                  className="flex min-h-11 items-center justify-center gap-1.5 px-2 py-2 rounded-lg border border-[hsl(var(--border-color))] text-sm text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+                >
+                  {theme === 'dark' ? (
+                    <Sun key="sun" className="w-3.5 h-3.5 motion-icon-pop" />
+                  ) : (
+                    <Moon key="moon" className="w-3.5 h-3.5 motion-icon-pop" />
+                  )}
+                  {theme === 'dark' ? t('settings:theme.light') : t('settings:theme.dark')}
+                </button>
+                <label className="relative flex min-h-11 items-center gap-1.5 px-2.5 py-2 rounded-lg border border-[hsl(var(--border-color))] text-sm text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors">
+                  <Languages className="w-3.5 h-3.5 shrink-0" />
+                  <select
+                    value={currentLanguage}
+                    onChange={(event) => {
+                      void handleLanguageSwitch(event.target.value as SupportedLocale);
+                    }}
+                    aria-label={t('common:a11y.toggleLanguage')}
+                    data-testid="dashboard-mobile-language-select"
+                    className="w-full min-w-0 bg-transparent text-sm text-[hsl(var(--text-primary))] focus:outline-none"
+                  >
+                    {LOCALE_LANGUAGES.map((code) => (
+                      <option key={code} value={code}>
+                        {LOCALE_METADATA[code].nativeName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <button
+                onClick={handleOpenSettings}
+                className="flex min-h-11 items-center gap-3 px-3 py-2.5 hover:bg-[hsl(var(--bg-tertiary))] rounded-lg text-sm text-[hsl(var(--text-primary))] transition-colors text-left"
+              >
+                <Settings size={18} />
+                {openSettingsLabel}
+              </button>
+              {user?.is_superuser && (
+                <button
+                  onClick={handleOpenAdmin}
+                  className="flex min-h-11 items-center gap-3 px-3 py-2.5 hover:bg-[hsl(var(--bg-tertiary))] rounded-lg text-sm text-[hsl(var(--text-primary))] transition-colors text-left"
+                >
+                  <Shield size={18} />
+                  {adminPanelLabel}
+                </button>
+              )}
+              <a
+                href={SUPPORT_MAILTO}
+                data-testid="dashboard-contact-support-link-mobile"
+                className="flex min-h-11 items-center gap-3 px-3 py-2.5 hover:bg-[hsl(var(--bg-tertiary))] rounded-lg text-sm text-[hsl(var(--text-primary))] transition-colors text-left"
+              >
+                <Mail size={18} className="shrink-0" />
+                <span className="flex flex-col min-w-0">
+                  <span>{contactSupportLabel}</span>
+                  <span className="text-xs text-[hsl(var(--text-secondary))] truncate">{SUPPORT_EMAIL}</span>
+                </span>
+              </a>
+              <button
+                onClick={() => {
+                  handleLogout();
+                  setShowMobileMenu(false);
+                }}
+                className="flex min-h-11 items-center gap-3 px-3 py-2.5 hover:bg-[hsl(var(--error)/0.1)] rounded-lg text-sm text-[hsl(var(--error-text))] transition-colors text-left"
+              >
+                <LogOut size={18} />
+                {t('nav.logout')}
+              </button>
+            </div>
+          </nav>
+        )}
+
+        <div inert={isMobile && showMobileMenu ? true : undefined} className="dashboard-content mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-10 lg:px-10">
+          <Suspense fallback={null}>
+            <Outlet />
+          </Suspense>
+        </div>
+      </main>
+      {isSettingsMounted && (
+        <Suspense fallback={null}>
+          <SettingsDialog
+            isOpen={showSettings}
+            onClose={() => { setShowSettings(false); setSettingsDefaultTab(undefined); }}
+            defaultTab={settingsDefaultTab as SettingsTab | undefined}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+}
+
+// Main Dashboard component
+export default function Dashboard() {
+  const { user } = useAuth();
+  // Remount per account so one author's dashboard state never carries into another's.
+  return <DashboardContent key={user?.id ?? 'anon'} />;
+}

@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+@import "./styles/base.css";
+@import "./styles/components.css";
+@import "./styles/editor.css";
+@import "./styles/chat.css";
+@import "./styles/animations.css";
+@import "./styles/utilities.css";
+@import "./folio/folio.css";
+@custom-variant dark (&:where(.dark, .dark *));

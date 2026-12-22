@@ -1,0 +1,46 @@
+{
+  "siteOrigin": "https://zenstory.ai",
+  "appOrigin": "https://app.zenstory.ai",
+  "apiOrigin": "https://api.zenstory.ai",
+  "previewApiOrigin": "https://staging-api-staging-a289.up.railway.app",
+  "previewSiteOrigin": "https://geo-preview.zenstory.ai",
+  "previewAppOrigin": "https://app-preview.zenstory.ai",
+  "apiFallbackExcludedPaths": [
+    "v1/agent/stream",
+    "v1/materials/upload"
+  ],
+  "appPrefixes": [
+    "login",
+    "register",
+    "forgot-password",
+    "verify-email",
+    "auth",
+    "onboarding",
+    "dashboard",
+    "project",
+    "materials",
+    "admin",
+    "pricing"
+  ],
+  "sitePrefixes": [
+    "zh",
+    "en",
+    "research",
+    "projects",
+    "oh-story",
+    "drama-skills",
+    "novel-to-game",
+    "video-recap",
+    "dsh",
+    "workbench",
+    "guides",
+    "compare",
+    "glossary",
+    "llms.txt"
+  ],
+  "sharedPrefixes": [
+    "docs",
+    "privacy-policy",
+    "terms-of-service"
+  ]
+}

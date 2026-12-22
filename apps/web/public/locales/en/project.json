@@ -1,0 +1,40 @@
+{
+  "statusDialog": {
+    "title": "AI Memory",
+    "aiMemory": "AI Memory",
+    "projectSummary": "Project Summary",
+    "writingStyle": "Writing Style",
+    "currentPhase": "Current Phase",
+    "notes": "Writing Conventions",
+    "notesDescription": "Character facts, plot commitments, and creative boundaries to follow, one per line",
+    "save": "Save",
+    "saving": "Saving…",
+    "noChanges": "No unsaved changes",
+    "resolveConflictFirst": "Resolve Writing Conventions conflict first",
+    "saveFailed": "Couldn't save. Please try again.",
+    "loadFailed": "Couldn't load project details. Please try again.",
+    "retry": "Retry",
+    "notesConflictTitle": "Writing Conventions changed elsewhere",
+    "notesConflict": "Your changes have not been saved. Review the latest version before choosing.",
+    "viewLatestNotes": "View latest version",
+    "latestNotes": "Latest saved version",
+    "latestNotesFailed": "Couldn't load the latest version. Please try again.",
+    "useLatestNotes": "Use latest version",
+    "saveMyNotes": "Overwrite and save my version",
+    "notesSaved": "Writing Conventions saved",
+    "shareAsInspiration": "Submit to Inspiration Library",
+    "sharingInspiration": "Submitting…",
+    "viewInspirationLibrary": "View Inspiration Library",
+    "shareSuccessPending": "Submitted. It will appear in the library once approved.",
+    "shareSuccessApproved": "Inspiration published to library",
+    "shareFailed": "Couldn't submit. Please try again.",
+    "cancel": "Cancel",
+    "infoBanner": "AI refers to this information while writing and may update the project summary, writing style, and current phase. It adds to Writing Conventions only when you explicitly ask it to remember something.",
+    "placeholders": {
+      "summary": "Genre, world, protagonist and other core details",
+      "writingStyle": "Voice, pacing, prose style, etc.",
+      "currentPhase": "Where you are now and what comes next",
+      "notes": "For example: The heroine appears in chapter five; no game system"
+    }
+  }
+}

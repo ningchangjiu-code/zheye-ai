@@ -1,0 +1,236 @@
+"""
+Real end-to-end agent API flows.
+
+These tests intentionally exercise the HTTP API surface plus core runtime wiring
+instead of only validating event-builder helpers in isolation.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+
+import pytest
+from httpx import AsyncClient
+from sqlmodel import Session
+
+from agent.core.workflow_events import StreamEvent, StreamEventType
+from models import ChatMessage, File, Project, User
+from services.core.auth_service import hash_password
+
+pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("shell_engine")]
+
+
+async def _create_user_login_project(
+    client: AsyncClient,
+    db_session: Session,
+    *,
+    username: str,
+) -> tuple[User, str, Project]:
+    user = User(
+        username=username,
+        email=f"{username}@example.com",
+        hashed_password=hash_password("password123"),
+        email_verified=True,
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+
+    login_response = await client.post(
+        "/api/auth/login",
+        data={"username": username, "password": "password123"},
+    )
+    assert login_response.status_code == 200
+    token = login_response.json()["access_token"]
+
+    project = Project(name=f"{username}-project", owner_id=user.id)
+    db_session.add(project)
+    db_session.commit()
+    return user, token, project
+
+
+def _mock_workflow_events() -> AsyncIterator[StreamEvent]:
+    async def _stream() -> AsyncIterator[StreamEvent]:
+        yield StreamEvent(type=StreamEventType.TEXT, data={"text": "Hello from agent"})
+        yield StreamEvent(type=StreamEventType.MESSAGE_END, data={"stop_reason": "end_turn"})
+
+    return _stream()
+
+
+def _parse_sse_payload(raw_text: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for chunk in raw_text.strip().split("\n\n"):
+        if not chunk.strip():
+            continue
+        event_type = ""
+        payload: dict = {}
+        for line in chunk.splitlines():
+            if line.startswith("event:"):
+                event_type = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                payload = json.loads(line.split(":", 1)[1].strip())
+        if event_type:
+            events.append((event_type, payload))
+    return events
+
+
+@pytest.mark.asyncio
+async def test_agent_stream_emits_session_started_content_and_done(client: AsyncClient, db_session: Session, writing_prompt_configs):
+    from unittest.mock import patch
+
+    _, token, project = await _create_user_login_project(
+        client,
+        db_session,
+        username="agent_e2e_stream",
+    )
+
+    with patch("agent.service.run_loop_agent_streaming") as mock_workflow:
+        mock_workflow.return_value = _mock_workflow_events()
+
+        response = await client.post(
+            "/api/v1/agent/stream",
+            json={
+                "project_id": str(project.id),
+                "message": "Write the next paragraph",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+
+    events = _parse_sse_payload(response.text)
+    event_names = [name for name, _ in events]
+    assert "session_started" in event_names
+    assert "content" in event_names
+    assert "done" in event_names
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode,expected", [("prose", False), ("no_op", False), ("create", True), ("stream", True)])
+async def test_agent_http_done_confirms_real_committed_file_mutation(
+    client: AsyncClient, db_session: Session, writing_prompt_configs, monkeypatch, mode, expected,
+):
+    """Actual tool -> adapter -> persisted service -> authenticated SSE; no provider."""
+    import database
+    from agent.tools import mcp_tools
+
+    user, token, project = await _create_user_login_project(client, db_session, username=f"mutation_e2e_{mode}")
+    file = File(project_id=project.id, title="Existing", content="Body", file_type="draft")
+    db_session.add(file)
+    db_session.commit()
+    file_id = file.id
+    engine = db_session.get_bind()
+
+    def get_session():
+        with Session(engine) as session:
+            yield session
+
+    monkeypatch.setattr(database, "get_session", get_session)
+    monkeypatch.setattr(database, "create_session", lambda: Session(engine))
+    monkeypatch.setattr("agent.service.create_session", lambda: Session(engine))
+    monkeypatch.setattr("agent.tools.file_ops.crud.activation_event_service.record_ai_write_accepted", lambda *_a, **_kw: None)
+    monkeypatch.setattr("agent.tools.file_ops.edit.activation_event_service.record_ai_write_accepted", lambda *_a, **_kw: None)
+    created_ids = []
+
+    async def stream(state, **_kwargs):
+        req_ctx = state["request_context"]
+        if mode == "no_op":
+            result = await mcp_tools.edit_file(
+                {"id": file_id, "edits": [{"op": "replace", "old": "Body", "new": "Body"}]},
+                request_context=req_ctx,
+            )
+            name = "edit_file"
+        elif mode in {"create", "stream"}:
+            result = await mcp_tools.create_file(
+                {"title": "New draft", "file_type": "draft", "content": "" if mode == "stream" else "Committed"},
+                request_context=req_ctx,
+            )
+            created_ids.append(json.loads(result["content"][0]["text"])["data"]["id"])
+            name = "create_file"
+        else:
+            result = None
+            name = ""
+        if result is not None:
+            yield StreamEvent(type=StreamEventType.TOOL_USE, data={"status": "complete", "id": "mutation-e2e-call", "name": name, "input": {}})
+            yield StreamEvent(type=StreamEventType.TOOL_RESULT, data={"tool_use_id": "mutation-e2e-call", "name": name, "result": result})
+        yield StreamEvent(type=StreamEventType.TEXT, data={"text": "<file>Committed</file>" if mode == "stream" else "Result"})
+        yield StreamEvent(type=StreamEventType.MESSAGE_END, data={"stop_reason": "end_turn"})
+
+    monkeypatch.setattr("agent.service.run_loop_agent_streaming", stream)
+    response = await client.post(
+        "/api/v1/agent/stream", json={"project_id": project.id, "message": "Continue"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    events = _parse_sse_payload(response.text)
+    assert not any(name == "error" for name, _ in events)
+    done = [payload for name, payload in events if name == "done"]
+    assert len(done) == 1
+    assert done[0]["file_mutated"] is expected
+    assert db_session.get(ChatMessage, done[0]["assistant_message_id"]) is not None
+    if created_ids:
+        assert db_session.get(File, created_ids[0], populate_existing=True).content == "Committed"
+    assert db_session.get(File, file_id, populate_existing=True).content == "Body"
+
+
+@pytest.mark.asyncio
+async def test_agent_steer_enqueues_message_for_owned_runtime_session(client: AsyncClient, db_session: Session):
+    from agent.core.steering import (
+        cleanup_steering_queue_async,
+        create_steering_queue_async,
+        get_steering_queue_for_user_async,
+    )
+
+    user, token, _ = await _create_user_login_project(
+        client,
+        db_session,
+        username="agent_e2e_steer",
+    )
+
+    session_id = "agent-e2e-steer-runtime"
+    await cleanup_steering_queue_async(session_id)
+    # /steer 只把消息确认给仍在生成的 run：登记一个存活 run。
+    await create_steering_queue_async(session_id, user.id, run_id="live-run")
+
+    try:
+        response = await client.post(
+            "/api/v1/agent/steer",
+            json={"session_id": session_id, "message": "Focus on chapter two pacing"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["queued"] is True
+
+        queue = await get_steering_queue_for_user_async(session_id, str(user.id))
+        pending = await queue.get_pending()
+        assert len(pending) == 1
+        assert pending[0].content == "Focus on chapter two pacing"
+    finally:
+        await cleanup_steering_queue_async(session_id)
+
+
+@pytest.mark.asyncio
+async def test_missing_writing_config_emits_error_without_starting_workflow(client: AsyncClient, db_session: Session):
+    from unittest.mock import patch
+
+    _, token, project = await _create_user_login_project(client, db_session, username="missing_config_e2e")
+    with patch("agent.service.run_loop_agent_streaming") as workflow:
+        response = await client.post(
+            "/api/v1/agent/stream",
+            json={"project_id": str(project.id), "message": "Write the next paragraph"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    # SSE headers are already sent: the explicit error event, not HTTP 503, is the boundary.
+    assert response.status_code == 200
+    events = _parse_sse_payload(response.text)
+    error_payloads = [payload for name, payload in events if name == "error"]
+    assert error_payloads
+    assert any("ERR_SERVICE_UNAVAILABLE" in str(payload) for payload in error_payloads)
+    # 管理员视角的英文配置说明只写日志，不推给前端。
+    assert not any("Writing configuration is unavailable" in str(payload) for payload in error_payloads)
+    assert not any(name in ("content", "done") for name, _ in events)
+    workflow.assert_not_called()

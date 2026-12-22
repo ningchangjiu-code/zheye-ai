@@ -1,0 +1,166 @@
+{
+  "title": "设置",
+  "nav": {
+    "profile": "个人资料",
+    "general": "通用",
+    "subscription": "订阅",
+    "points": "积分",
+    "referral": "邀请",
+    "agent": "API 密钥"
+  },
+  "profile": {
+    "anonymous": "匿名用户",
+    "edit": "编辑资料"
+  },
+  "editor": {
+    "title": "编辑器偏好",
+    "fontSize": "正文字体大小",
+    "lineHeight": "正文行间距",
+    "autoSaveInterval": "自动保存草稿间隔"
+  },
+  "theme": {
+    "mode": "主题模式",
+    "dark": "深色主题",
+    "light": "浅色主题",
+    "color": "主题颜色",
+    "colors": {
+      "blue": "蓝色",
+      "green": "绿色",
+      "yellow": "黄色",
+      "red": "红色",
+      "pink": "粉色",
+      "purple": "紫色"
+    }
+  },
+  "language": {
+    "title": "语言偏好",
+    "label": "界面语言",
+    "zh": "简体中文",
+    "zh-TW": "繁體中文",
+    "en": "English",
+    "id": "Bahasa Indonesia",
+    "pt": "Português",
+    "es": "Español",
+    "ja": "日本語",
+    "ko": "한국어",
+    "vi": "Tiếng Việt"
+  },
+  "privacy": {
+    "title": "隐私",
+    "analytics": "产品分析与错误追踪",
+    "analyticsDescription": "向 PostHog 发送使用情况和错误报告，帮助我们改进产品；不包含作品正文、提示词和对话内容。此设置只对当前浏览器生效。",
+    "privacyLink": "了解详情"
+  },
+  "actions": {
+    "resetDefault": "恢复默认偏好",
+    "cancel": "取消",
+    "saving": "正在保存…",
+    "save": "保存偏好",
+    "saved": "偏好已保存",
+    "confirmReset": "恢复默认偏好？你的作品内容不受影响。"
+  },
+  "apiKeys": {
+    "title": "API 密钥",
+    "create": "创建密钥",
+    "delete": "删除",
+    "deleteTitle": "删除 API 密钥",
+    "deleteConfirm": "删除后无法恢复，使用这个密钥的工具将无法再访问你的项目。",
+    "regenerate": "重新生成",
+    "regenerateTitle": "重新生成 API 密钥",
+    "regenerateConfirm": "旧密钥会立即失效，用它登录的工具需要换新密钥重新登录。",
+    "createdTitle": "API 密钥已创建",
+    "copyWarning": "请现在复制密钥，关闭后将无法再次查看。",
+    "done": "完成",
+    "noKeys": "还没有 API 密钥",
+    "lastUsed": "最后使用",
+    "disable": "禁用",
+    "enable": "启用",
+    "status": {
+      "active": "活跃",
+      "disabled": "已禁用"
+    },
+    "permissions": {
+      "read": "读取",
+      "write": "写入"
+    },
+    "form": {
+      "name": "名称",
+      "namePlaceholder": "例如：我的 API 密钥",
+      "description": "描述",
+      "descriptionPlaceholder": "可选，比如用在哪台电脑上",
+      "permissions": "权限",
+      "expiresAt": "过期时间",
+      "never": "永不过期",
+      "days": "天"
+    },
+    "errors": {
+      "nameRequired": "请填写名称",
+      "permissionRequired": "请至少选择一项权限"
+    },
+    "emptyState": "创建一个密钥，再按上面的步骤接入你的 AI 助手。",
+    "testConnection": "测试连接",
+    "testSuccess": "连接正常，这个密钥可以使用。",
+    "hintBar": "密钥只在终端里粘贴，不要发到 AI 对话里。密钥泄露时可随时禁用或重新生成。",
+    "createdNextSteps": "在终端里运行以下命令完成接入（不要把密钥贴进 AI 对话）：",
+    "copy": "复制",
+    "copied": "已复制",
+    "copyKey": "复制 API 密钥",
+    "copyPrefix": "复制密钥前缀",
+    "connectGuide": {
+      "title": "在 AI 编程助手中使用 ZenStory",
+      "description": "安装 ZenStory 命令行工具和技能后，Claude Code、Codex、OpenClaw 等助手就能直接读写你的小说项目。需要 Node.js 20 或以上版本。",
+      "step1": "创建一个 API 密钥（只读或读写）",
+      "step2": "在终端里登录，出现提示时粘贴密钥——密钥只保存在本机",
+      "step2Hint": "出现提示时粘贴密钥（输入不会显示，也不会留在 shell 历史里）。",
+      "step3": "为 AI 助手安装 ZenStory 技能",
+      "step3Hint": "默认安装到 Claude Code；其他助手加上 --target codex 或 --target openclaw。",
+      "otherAgents": "其他 AI 助手可以直接阅读接入文档："
+    }
+  },
+  "subscription": {
+    "usage": "今日用量",
+    "expired": "已到期，现在是免费版",
+    "expiredOn": "Pro 已于 {{date}} 到期，现在是免费版",
+    "cancelled": "已取消",
+    "activeUntil": "有效期至 {{date}} · 剩余 {{days}} 天",
+    "proDaysLeftCompact": "Pro 剩 {{days}} 天",
+    "proDaysLeftTitle": "Pro 剩余 {{days}} 天 · 续费 Pro",
+    "proExpiringTodayCompact": "今日到期",
+    "proExpiringTodayTitle": "Pro 今日到期 · 续费 Pro",
+    "proExpiredCompact": "Pro 已到期",
+    "proExpiredTitle": "Pro 已于 {{date}} 到期 · 续费 Pro",
+    "upgradePrimary": "开通 Pro",
+    "redeemCode": "兑换码",
+    "redeemTitle": "使用兑换码",
+    "redeem": "兑换",
+    "codeLabel": "兑换码",
+    "codeRequired": "请输入兑换码",
+    "invalidFormat": "兑换码格式不对，请检查是否少了字符",
+    "redeemFailed": "兑换失败，请检查兑换码",
+    "redeemSuccess": "兑换成功！",
+    "featuresTitle": "套餐权益",
+    "unlimited": "不限",
+    "aiUsageCount": "今日 AI 消息 {{used}}/{{limit}} 条",
+    "aiUsageCountWithLifetime": "今日 AI 消息 {{used}}/{{limit}} 条 · 共 {{lifetimeUsed}}/{{lifetimeLimit}} 条",
+    "aiUsageLifetimeExhausted": "免费 AI 消息已用完 {{used}}/{{limit}} 条",
+    "aiUsageUnlimited": "AI 消息不限条数",
+    "upgradeNow": "开通 Pro",
+    "upgradeSuggestion": "开通 Pro，AI 消息不限条数",
+    "notIncluded": "不含",
+    "redeemDone": "开始使用",
+    "loadFailed": "套餐状态加载失败，请重试"
+  },
+  "points": {
+    "alreadyCheckedIn": "今日已签到",
+    "checkIn": "签到领积分",
+    "redeemPro": "用积分兑换 Pro",
+    "statusLoadFailed": "签到状态加载失败，点击重试"
+  },
+  "common": {
+    "previous": "上一页",
+    "next": "下一页",
+    "loading": "加载中…",
+    "cancel": "取消",
+    "processing": "处理中…"
+  }
+}

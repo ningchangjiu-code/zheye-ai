@@ -1,0 +1,271 @@
+/**
+ * Tests for date utility functions
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+// Mock i18next - must define the mock function inline since vi.mock is hoisted
+vi.mock('i18next', () => {
+  const mockT = (key: string, options?: { count?: number }) => {
+    const translations: Record<string, string> = {
+      'relativeTime.justNow': '刚刚',
+      'relativeTime.minutesAgo': `${options?.count ?? 0} 分钟前`,
+      'relativeTime.hoursAgo': `${options?.count ?? 0} 小时前`,
+      'relativeTime.daysAgo': `${options?.count ?? 0} 天前`,
+    }
+    return translations[key] || key
+  }
+  return {
+    default: {
+      t: mockT,
+    },
+  }
+})
+
+// Mock i18n-helpers
+vi.mock('../i18n-helpers', () => ({
+  getLocaleCode: vi.fn(() => 'zh-CN'),
+}))
+
+// Import after mocking
+import {
+  parseUTCDate,
+  formatRelativeTime,
+  formatAdminDateTime,
+  formatAdminDate,
+  formatBeijingPeriodDate,
+} from '../dateUtils'
+
+describe('dateUtils', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    // Set a fixed "now" for consistent testing: 2024-03-15T12:00:00Z
+    vi.setSystemTime(new Date('2024-03-15T12:00:00Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  describe('parseUTCDate', () => {
+    it('parses UTC date string without timezone suffix by appending Z', () => {
+      const dateString = '2024-03-15T10:00:00'
+      const result = parseUTCDate(dateString)
+
+      // The result should be interpreted as UTC (10:00 UTC)
+      expect(result.toISOString()).toBe('2024-03-15T10:00:00.000Z')
+    })
+
+    it('parses date string already ending with Z', () => {
+      const dateString = '2024-03-15T10:00:00Z'
+      const result = parseUTCDate(dateString)
+
+      expect(result.toISOString()).toBe('2024-03-15T10:00:00.000Z')
+    })
+
+    it('parses date string with +HH:MM timezone offset', () => {
+      const dateString = '2024-03-15T18:00:00+08:00'
+      const result = parseUTCDate(dateString)
+
+      // +08:00 means 18:00 local = 10:00 UTC
+      expect(result.toISOString()).toBe('2024-03-15T10:00:00.000Z')
+    })
+
+    it('parses date string with -HH:MM timezone offset', () => {
+      const dateString = '2024-03-15T05:00:00-05:00'
+      const result = parseUTCDate(dateString)
+
+      // -05:00 means 05:00 local = 10:00 UTC
+      expect(result.toISOString()).toBe('2024-03-15T10:00:00.000Z')
+    })
+
+    it('parses date string with +HHMM timezone offset (no colon)', () => {
+      const dateString = '2024-03-15T18:00:00+0800'
+      const result = parseUTCDate(dateString)
+
+      expect(result.toISOString()).toBe('2024-03-15T10:00:00.000Z')
+    })
+
+    it('parses date string with -HHMM timezone offset (no colon)', () => {
+      const dateString = '2024-03-15T05:00:00-0500'
+      const result = parseUTCDate(dateString)
+
+      expect(result.toISOString()).toBe('2024-03-15T10:00:00.000Z')
+    })
+
+    it('handles milliseconds in date string', () => {
+      const dateString = '2024-03-15T10:00:00.123'
+      const result = parseUTCDate(dateString)
+
+      expect(result.toISOString()).toBe('2024-03-15T10:00:00.123Z')
+    })
+
+    it('returns Date object', () => {
+      const result = parseUTCDate('2024-03-15T10:00:00')
+      expect(result).toBeInstanceOf(Date)
+    })
+  })
+
+  describe('formatRelativeTime', () => {
+    it('returns "刚刚" for times less than 1 minute ago', () => {
+      // Now is 2024-03-15T12:00:00Z, so 30 seconds ago
+      const dateString = '2024-03-15T11:59:30'
+      const result = formatRelativeTime(dateString)
+
+      expect(result).toBe('刚刚')
+    })
+
+    it('returns minutes ago for times less than 1 hour ago', () => {
+      // 5 minutes ago
+      const dateString = '2024-03-15T11:55:00'
+      const result = formatRelativeTime(dateString)
+
+      expect(result).toBe('5 分钟前')
+    })
+
+    it('returns hours ago for times less than 24 hours ago', () => {
+      // 3 hours ago
+      const dateString = '2024-03-15T09:00:00'
+      const result = formatRelativeTime(dateString)
+
+      expect(result).toBe('3 小时前')
+    })
+
+    it('returns days ago for times less than 7 days ago', () => {
+      // 2 days ago
+      const dateString = '2024-03-13T12:00:00'
+      const result = formatRelativeTime(dateString)
+
+      expect(result).toBe('2 天前')
+    })
+
+    it('returns formatted date for times 7 or more days ago', () => {
+      // 10 days ago
+      const dateString = '2024-03-05T12:00:00'
+      const result = formatRelativeTime(dateString)
+
+      // Should not call translation for old dates, uses toLocaleDateString
+      expect(result).toContain('3月')
+      expect(result).toContain('5')
+    })
+
+    it('handles date exactly at boundary (59 minutes = still minutes)', () => {
+      // 59 minutes ago
+      const dateString = '2024-03-15T11:01:00'
+      const result = formatRelativeTime(dateString)
+
+      expect(result).toBe('59 分钟前')
+    })
+
+    it('handles date exactly at boundary (23 hours = still hours)', () => {
+      // 23 hours ago
+      const dateString = '2024-03-14T13:00:00'
+      const result = formatRelativeTime(dateString)
+
+      expect(result).toBe('23 小时前')
+    })
+
+    it('handles date exactly at boundary (6 days = still days)', () => {
+      // 6 days ago
+      const dateString = '2024-03-09T12:00:00'
+      const result = formatRelativeTime(dateString)
+
+      expect(result).toBe('6 天前')
+    })
+  })
+
+  describe('edge cases', () => {
+    it('handles future dates (negative diff)', () => {
+      // 5 minutes in the future
+      const dateString = '2024-03-15T12:05:00'
+      const result = formatRelativeTime(dateString)
+
+      // Negative difference should still work (treated as "just now" since < 1 min)
+      expect(typeof result).toBe('string')
+    })
+
+    it('handles date string at exactly midnight', () => {
+      const dateString = '2024-03-15T00:00:00'
+      const result = parseUTCDate(dateString)
+
+      expect(result.toISOString()).toBe('2024-03-15T00:00:00.000Z')
+    })
+
+    it('handles date string at end of day', () => {
+      const dateString = '2024-03-15T23:59:59'
+      const result = parseUTCDate(dateString)
+
+      expect(result.toISOString()).toBe('2024-03-15T23:59:59.000Z')
+    })
+
+    it('handles leap year date', () => {
+      const dateString = '2024-02-29T12:00:00'
+      const result = parseUTCDate(dateString)
+
+      expect(result.toISOString()).toBe('2024-02-29T12:00:00.000Z')
+    })
+
+    it('handles year boundary in relative time', () => {
+      // Set time to early January
+      vi.setSystemTime(new Date('2024-01-02T12:00:00Z'))
+
+      // 3 days ago (still in previous year)
+      const dateString = '2023-12-30T12:00:00'
+      const result = formatRelativeTime(dateString)
+
+      // 3 days is still within the 7-day threshold
+      expect(result).toBe('3 天前')
+    })
+  })
+})
+
+describe('admin date formatting', () => {
+  const originalTZ = process.env.TZ
+
+  beforeEach(() => {
+    // Render as a Beijing viewer: naive UTC must shift by +8h, not be read as local.
+    process.env.TZ = 'Asia/Shanghai'
+  })
+
+  afterEach(() => {
+    process.env.TZ = originalTZ
+  })
+
+  it('renders naive UTC and offset timestamps as the same local time', () => {
+    const naive = formatAdminDateTime('2024-03-15T10:00:00')
+    expect(naive).toBe(formatAdminDateTime('2024-03-15T10:00:00Z'))
+    expect(naive).toBe(formatAdminDateTime('2024-03-15T10:00:00+00:00'))
+    expect(naive).toBe(formatAdminDateTime('2024-03-15T18:00:00+08:00'))
+    expect(naive).toContain('18:00')
+  })
+
+  it('renders empty and invalid values as a dash', () => {
+    expect(formatAdminDateTime(null)).toBe('-')
+    expect(formatAdminDateTime(undefined)).toBe('-')
+    expect(formatAdminDateTime('')).toBe('-')
+    expect(formatAdminDateTime('not a date')).toBe('-')
+  })
+
+  it('keeps bare calendar dates on their own day', () => {
+    expect(parseUTCDate('2024-03-15').getDate()).toBe(15)
+    expect(formatAdminDate('2024-03-15')).toContain('15')
+    expect(formatAdminDate('2024-03-15T20:00:00')).toContain('16')
+  })
+})
+
+describe('formatBeijingPeriodDate', () => {
+  it('shows Beijing calendar dates and the last day of an exclusive end', () => {
+    // A Beijing month stored as UTC instants: [09-30 16:00Z, 10-31 16:00Z).
+    expect(formatBeijingPeriodDate('2026-09-30T16:00:00+00:00')).toBe('2026/10/01')
+    expect(formatBeijingPeriodDate('2026-10-31T16:00:00+00:00', { exclusiveEnd: true })).toBe('2026/10/31')
+    // Naive UTC is read as UTC.
+    expect(formatBeijingPeriodDate('2026-09-30T16:00:00')).toBe('2026/10/01')
+  })
+
+  it('renders "-" for empty or invalid values', () => {
+    expect(formatBeijingPeriodDate(null)).toBe('-')
+    expect(formatBeijingPeriodDate('nope', { exclusiveEnd: true })).toBe('-')
+  })
+})
