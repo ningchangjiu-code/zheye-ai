@@ -28,7 +28,7 @@ from services.features.verification_service import (
     send_verification_code,
     verify_code,
 )
-from services.infra.email_client import InvalidRecipientError
+from services.infra.email_client import InvalidRecipientError, is_email_verification_required
 from utils.email_identity import email_identity_matches, normalize_email_identity
 from utils.logger import get_logger, log_with_context
 
@@ -299,6 +299,14 @@ def check_verification(
     - Returns verification code TTL if code exists
     """
     normalized_email = normalize_email_identity(str(email))
+
+    if not is_email_verification_required():
+        return {
+            "email": normalized_email,
+            "email_verified": True,
+            "resend_cooldown_seconds": 0,
+            "verification_code_ttl_seconds": 0,
+        }
 
     # Find user by email
     user = session.exec(

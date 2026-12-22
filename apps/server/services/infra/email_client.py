@@ -23,6 +23,17 @@ class InvalidRecipientError(Exception):
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 RESEND_FROM_EMAIL = os.getenv("RESEND_FROM_EMAIL", "noreply@zenstory.ai")
 
+
+def is_email_verification_required() -> bool:
+    """Return whether account email ownership must be verified before login.
+
+    Deployments without an email provider can explicitly set
+    ``EMAIL_VERIFICATION_REQUIRED=false``. The default remains strict so a
+    normal deployment cannot accidentally weaken account verification.
+    """
+    value = os.getenv("EMAIL_VERIFICATION_REQUIRED", "true").strip().lower()
+    return value not in {"0", "false", "no", "off"}
+
 if RESEND_API_KEY:
     resend.api_key = RESEND_API_KEY
 
@@ -261,6 +272,9 @@ async def send_verification_email(
         bool: True if successful, False otherwise
     """
     try:
+        if not is_email_verification_required():
+            return True
+
         if not RESEND_API_KEY:
             log_with_context(
                 logger,

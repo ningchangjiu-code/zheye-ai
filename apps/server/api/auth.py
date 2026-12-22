@@ -49,7 +49,7 @@ from services.features.activation_event_service import activation_event_service
 from services.features.registration_recovery_service import correct_registration_email
 from services.features.user_preference_service import get_ui_language, normalize_ui_language, set_ui_language
 from services.features.verification_service import clear_registration_verification, send_verification_code
-from services.infra.email_client import InvalidRecipientError
+from services.infra.email_client import InvalidRecipientError, is_email_verification_required
 from services.subscription.subscription_service import subscription_service
 from services.usage.acquisition_service import normalize_acquisition
 from utils.email_identity import email_identity_matches, normalize_email_identity, validate_registration_email
@@ -390,35 +390,40 @@ async def register(
     # Create new user with email_verified=False
     # bcrypt is CPU-bound (~0.3s); keep it off the event loop.
     hashed_password = await run_in_threadpool(hash_password, request.password)
+    verification_required = is_email_verification_required()
     new_user = User(
         username=username,
         email=normalized_email,
         hashed_password=hashed_password,
-        email_verified=False
+        email_verified=not verification_required,
     )
 
     session.add(new_user)
     # Reserve uniqueness before sending, but keep a rejected recipient out of
     # the database and avoid committing any subscription side effects.
     await run_in_threadpool(session.flush)
-    try:
-        # An abandoned correction may have left code/cooldown under this address.
-        # Keep the unique reservation until no former owner code can verify it.
-        await clear_registration_verification(normalized_email)
-    except Exception:
-        await run_in_threadpool(session.rollback)
-        raise APIException(error_code=ErrorCode.AUTH_RESEND_FAILED, status_code=503) from None
     explicit_language = (
         request.language.strip()
         if "language" in request.model_fields_set and isinstance(request.language, str) and request.language.strip()
         else None
     )
     resolved_language = explicit_language or _accept_language or "zh"
-    try:
-        success, error = await send_verification_code(normalized_email, language=resolved_language)
-    except InvalidRecipientError:
-        await run_in_threadpool(session.rollback)
-        raise APIException(error_code=ErrorCode.AUTH_EMAIL_UNDELIVERABLE, status_code=400) from None
+    if verification_required:
+        try:
+            # An abandoned correction may have left code/cooldown under this address.
+            # Keep the unique reservation until no former owner code can verify it.
+            await clear_registration_verification(normalized_email)
+        except Exception:
+            await run_in_threadpool(session.rollback)
+            raise APIException(error_code=ErrorCode.AUTH_RESEND_FAILED, status_code=503) from None
+
+        try:
+            success, error = await send_verification_code(normalized_email, language=resolved_language)
+        except InvalidRecipientError:
+            await run_in_threadpool(session.rollback)
+            raise APIException(error_code=ErrorCode.AUTH_EMAIL_UNDELIVERABLE, status_code=400) from None
+    else:
+        success, error = True, None
 
     def _finalize_registration() -> None:
         from services.first_work_service import enroll_new_user
@@ -476,7 +481,7 @@ async def register(
     return {
         "message": get_message("auth_register_success" if success else "auth_register_delivery_pending", _accept_language),
         "email": normalized_email,
-        "email_verified": False,
+        "email_verified": new_user.email_verified,
         "verification_sent": success,
     }
 
@@ -605,7 +610,13 @@ def login(
 
     # Check email verification status
     # Skip verification check if user registered via OAuth (has empty hashed_password)
-    if not user.email_verified and user.hashed_password:
+    if not is_email_verification_required() and not user.email_verified and user.hashed_password:
+        # Once the password has been proven, migrate legacy accounts created
+        # before an email provider was configured into the current mode.
+        user.email_verified = True
+        session.add(user)
+
+    if is_email_verification_required() and not user.email_verified and user.hashed_password:
         log_with_context(
             logger,
             logging.WARNING,
