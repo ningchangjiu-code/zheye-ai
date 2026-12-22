@@ -61,9 +61,15 @@ export function getCurrentRequestLanguage(): LocaleLanguage {
  */
 export const AUTH_BEFORE_LOGOUT_EVENT = 'auth:before-logout';
 
+// Cloudflare Pages serves the web client while the API runs on Railway. Keep the
+// production fallback explicit so a Pages build without injected environment
+// variables never sends authentication requests back to the static host.
+const DEFAULT_PRODUCTION_API_BASE_URL = 'https://zenstory-production.up.railway.app';
 const API_BASE_RAW = import.meta.env.VITE_API_BASE_URL ||
   (import.meta.env.PROD
-    ? window.location.origin
+    ? (window.location.hostname.endsWith('.pages.dev')
+      ? DEFAULT_PRODUCTION_API_BASE_URL
+      : window.location.origin)
     : 'http://localhost:8000');
 
 /**
