@@ -203,6 +203,7 @@
     "deleteConfirm": "Hapus proyek ini? Semua isi di dalamnya akan dihapus dan tidak dapat dipulihkan."
   },
   "inspiration": {
+  "freeformPlaceholder": "Tuliskan ide, atau mulai dari halaman kosong",
     "title": "Inspirasi Kreatif",
     "novelPlaceholder": "Masukkan ide cerita Anda, mis. Seorang programmer terbangun di London tahun 1890-an dan menyadari insting debugging-nya bekerja pada mesin jam.",
     "shortPlaceholder": "Ceritakan ide cerpen Anda, mis. Larut malam di minimarket, seorang pria tua datang setiap malam untuk membeli permen yang sudah tak diproduksi lagi.",

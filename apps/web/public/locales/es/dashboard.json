@@ -203,6 +203,7 @@
     "deleteConfirm": "¿Eliminar este proyecto? Todo su contenido se eliminará y no podrá restaurarse."
   },
   "inspiration": {
+  "freeformPlaceholder": "Escribe una idea o empieza con una página en blanco",
     "title": "Inspiración creativa",
     "novelPlaceholder": "Escribe tu idea creativa, p. ej.: Una programadora despierta en el Londres de 1890 y descubre que sus instintos de depuración funcionan con máquinas de relojería.",
     "shortPlaceholder": "Describe la idea de tu historia, p. ej.: De madrugada en una tienda de conveniencia, un anciano llega cada noche a comprar el mismo caramelo descontinuado.",

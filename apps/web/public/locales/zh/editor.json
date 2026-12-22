@@ -387,5 +387,7 @@
     "importSkipped": "已跳过 {{count}} 个不支持的文件",
     "importFailed": "导入失败",
     "noImportableFiles": "没有可导入的 UTF-8 文本文件"
-  }
+  },
+  "selectionPromptFallback": "请讨论《{{title}}》中选中的段落。",
+  "selectionPromptFallbackUntitled": "请讨论选中的段落。"
 }

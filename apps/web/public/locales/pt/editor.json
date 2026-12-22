@@ -393,5 +393,7 @@
     "importSkipped": "Skipped {{count}} unsupported files",
     "importFailed": "Import failed",
     "noImportableFiles": "No importable UTF-8 text files"
-  }
+  },
+  "selectionPromptFallback": "Comente o trecho selecionado de “{{title}}”.",
+  "selectionPromptFallbackUntitled": "Comente o trecho selecionado."
 }

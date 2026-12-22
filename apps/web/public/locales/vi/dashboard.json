@@ -203,6 +203,7 @@
     "deleteConfirm": "Xóa dự án này? Toàn bộ nội dung bên trong sẽ bị xóa và không thể khôi phục."
   },
   "inspiration": {
+  "freeformPlaceholder": "Viết một ý tưởng hoặc bắt đầu với trang trắng",
     "title": "Cảm hứng sáng tác",
     "novelPlaceholder": "Nhập ý tưởng sáng tác, ví dụ: Một lập trình viên tỉnh dậy giữa London thập niên 1890 và phát hiện bản năng gỡ lỗi của mình hoạt động trên cả cỗ máy dây cót.",
     "shortPlaceholder": "Mô tả ý tưởng truyện, ví dụ: Đêm khuya tại một cửa hàng tiện lợi, có ông lão tối nào cũng đến mua đúng một loại kẹo đã ngừng sản xuất.",

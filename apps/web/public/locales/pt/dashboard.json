@@ -203,6 +203,7 @@
     "deleteConfirm": "Excluir este projeto? Tudo nele será excluído e não poderá ser restaurado."
   },
   "inspiration": {
+  "freeformPlaceholder": "Escreva uma ideia ou comece com uma página em branco",
     "title": "Inspiração criativa",
     "novelPlaceholder": "Digite sua ideia criativa, ex.: Uma programadora acorda na Londres de 1890 e descobre que seus instintos de depuração funcionam em máquinas a corda.",
     "shortPlaceholder": "Descreva a ideia do conto, ex.: De madrugada em uma loja de conveniência, um idoso aparece toda noite para comprar o mesmo doce fora de linha.",

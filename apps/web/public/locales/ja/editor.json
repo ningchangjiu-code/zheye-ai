@@ -387,5 +387,7 @@
     "importSkipped": "Skipped {{count}} unsupported files",
     "importFailed": "Import failed",
     "noImportableFiles": "No importable UTF-8 text files"
-  }
+  },
+  "selectionPromptFallback": "「{{title}}」で選択した段落について話す。",
+  "selectionPromptFallbackUntitled": "選択した段落について話す。"
 }

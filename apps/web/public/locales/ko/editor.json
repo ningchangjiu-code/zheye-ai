@@ -387,5 +387,7 @@
     "importSkipped": "Skipped {{count}} unsupported files",
     "importFailed": "Import failed",
     "noImportableFiles": "No importable UTF-8 text files"
-  }
+  },
+  "selectionPromptFallback": "“{{title}}”에서 선택한 문단을 토론합니다.",
+  "selectionPromptFallbackUntitled": "선택한 문단을 토론합니다."
 }

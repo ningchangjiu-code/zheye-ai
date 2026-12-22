@@ -387,5 +387,7 @@
     "importSkipped": "Skipped {{count}} unsupported files",
     "importFailed": "Import failed",
     "noImportableFiles": "No importable UTF-8 text files"
-  }
+  },
+  "selectionPromptFallback": "Diskusikan paragraf yang dipilih dalam “{{title}}”.",
+  "selectionPromptFallbackUntitled": "Diskusikan paragraf yang dipilih."
 }

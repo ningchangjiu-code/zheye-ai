@@ -387,5 +387,7 @@
     "importSkipped": "Skipped {{count}} unsupported files",
     "importFailed": "Import failed",
     "noImportableFiles": "No importable UTF-8 text files"
-  }
+  },
+  "selectionPromptFallback": "Thảo luận đoạn văn đã chọn trong “{{title}}”.",
+  "selectionPromptFallbackUntitled": "Thảo luận đoạn văn đã chọn."
 }

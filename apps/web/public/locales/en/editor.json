@@ -392,5 +392,7 @@
     "importSkipped": "Skipped {{count}} unsupported files",
     "importFailed": "Import failed",
     "noImportableFiles": "No importable UTF-8 text files"
-  }
+  },
+  "selectionPromptFallback": "Discuss the selected passage in “{{title}}”.",
+  "selectionPromptFallbackUntitled": "Discuss the selected passage."
 }

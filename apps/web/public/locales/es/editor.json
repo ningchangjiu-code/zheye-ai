@@ -393,5 +393,7 @@
     "importSkipped": "Skipped {{count}} unsupported files",
     "importFailed": "Import failed",
     "noImportableFiles": "No importable UTF-8 text files"
-  }
+  },
+  "selectionPromptFallback": "Comenta el pasaje seleccionado de «{{title}}».",
+  "selectionPromptFallbackUntitled": "Comenta el pasaje seleccionado."
 }
