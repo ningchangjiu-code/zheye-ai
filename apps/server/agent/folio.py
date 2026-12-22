@@ -1,14 +1,12 @@
-"""Optional creative guidance for the local fork. No changes to tool authorization."""
-import os
+"""Category-independent writing guidance for the Zheye workbench."""
 
-def genre_instructions(original: str, kind: str) -> str:
-    if os.getenv("FOLIO_FREE_WRITING") == "1" and kind in {"novel", "short"}:
-        return ""
-    return original
 
-def working_instructions(original: str, en: bool) -> str:
-    if os.getenv("FOLIO_FREE_WRITING") != "1":
-        return original
+def genre_instructions(_original: str, _kind: str) -> str:
+    """Legacy compatibility helper. Project categories no longer select genre rules."""
+    return ""
+
+def working_instructions(_original: str, en: bool) -> str:
+    """Return concise, category-independent working guidance for every model."""
     if en:
-        return """Discuss ideas freely. Keep possibilities distinct from established facts. During discussions or critiques, leave files alone. Only write what the author requests. Read relevant sources first. Follow the author's voice, preferences and scope. Use write_chapter for full chapters and edit_file for local revisions. Use the project folders and report only verified results. A supplied outline is a reference unless the author asks to follow it strictly."""
-    return """和作者自由讨论，把设想和已确定的事实分开。讨论或点评时只交流，作者要求落笔时才改动指定范围。根据需要查阅原稿和设定，尊重作品的声音、作者的本轮意图与长期偏好。已有大纲供参考，作者要求严格遵循时照办。整章写作用 write_chapter，局部改稿用 edit_file，文件归入对应项目目录。仅报告工具确认的实际结果。"""
+        return """Discuss ideas freely and keep proposals distinct from established facts. During discussion or critique, leave project files alone. Read relevant sources when useful, then follow the author's requested format, scope, voice, and preferences. Use available tools as needed, place files in the project's existing organization, and report only verified results."""
+    return """和作者自由讨论，把设想与已确定的事实分开。讨论或点评时不改项目文件。需要时查阅相关资料，按作者提出的格式、范围、文风和偏好行动。按需使用工具，沿用作品现有的资料组织方式，只报告工具确认的结果。"""

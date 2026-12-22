@@ -6,7 +6,8 @@
     "subscription": "구독",
     "points": "포인트",
     "referral": "초대",
-    "agent": "API 키"
+    "agent": "접속 키",
+    "models": "모델 API"
   },
   "profile": {
     "anonymous": "익명 사용자",

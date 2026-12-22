@@ -204,6 +204,7 @@
   },
   "inspiration": {
     "title": "Creative Inspiration",
+    "freeformPlaceholder": "Write a thought, or begin with a blank page",
     "novelPlaceholder": "Enter your creative idea, e.g., A programmer wakes up in 1890s London and finds her debugging instincts work on clockwork machines.",
     "shortPlaceholder": "Describe your story idea, e.g., Late night at a convenience store, an old man comes every night to buy the same discontinued candy.",
     "screenplayPlaceholder": "Tell me what you want to shoot, e.g., A CEO is turned down on a dating app for listing a modest job, and keeps the act going to find real love.",

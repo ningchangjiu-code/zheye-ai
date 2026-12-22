@@ -6,7 +6,8 @@
     "subscription": "訂閱方案",
     "points": "點數",
     "referral": "邀請",
-    "agent": "API 金鑰"
+    "agent": "連線金鑰",
+    "models": "模型 API"
   },
   "profile": {
     "anonymous": "匿名使用者",

@@ -17,7 +17,7 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Settings, Menu, X, Download, Bug, CreditCard, BookOpen } from "lucide-react";
+import { Settings, Menu, X, Download, Bug, BookOpen } from "lucide-react";
 import { FolioTools } from "../folio/FolioTools";
 import type { useFolio } from "../folio/useFolio";
 import { Logo, LogoMark } from "./Logo";
@@ -115,13 +115,6 @@ export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", on
   const { exportDrafts, loading: exportLoading } = useExport(currentProjectId);
   const desktopIconButtonClass = "p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center hover:bg-[hsl(var(--bg-tertiary))] rounded text-[hsl(var(--text-primary))] transition-[transform,background-color,color] duration-[var(--duration-instant)] ease-[var(--ease-standard)] active:scale-95 motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary)/0.6)] focus-visible:ring-offset-2 focus-visible:ring-offset-[hsl(var(--bg-rail))]";
   const mobileMenuId = "header-mobile-menu";
-
-  const handleOpenBilling = (closeMobileMenu = false) => {
-    navigate('/dashboard/billing');
-    if (closeMobileMenu) {
-      setShowMobileMenu(false);
-    }
-  };
 
   const handleOpenDocs = (closeMobileMenu = false) => {
     navigate('/docs');
@@ -222,18 +215,6 @@ export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", on
         {/* Right: Actions - Desktop */}
         {folio && !isMobile && <FolioTools state={folio} en={i18n?.language?.startsWith("en")} readingTheme={readingTheme} onCycleTheme={onCycleTheme}/>} 
         <div className="hidden md:flex items-center gap-1">
-          {/* Subscription entry */}
-          <button
-            type="button"
-            onClick={() => handleOpenBilling()}
-            data-testid="header-subscription-entry"
-            className={desktopIconButtonClass}
-            title={t('editor:header.manageSubscription')}
-            aria-label={t('editor:header.manageSubscription')}
-          >
-            <CreditCard size={18} />
-          </button>
-
           {/* Project actions */}
           {currentProjectId && (
             <button
@@ -326,16 +307,6 @@ export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", on
               role="menu"
               aria-label={t('editor:header.mobileMenu')}
             >
-            <button
-              type="button"
-              onClick={() => handleOpenBilling(true)}
-              data-testid="header-subscription-entry-mobile"
-              className="flex min-h-[44px] items-center gap-3 px-3 py-2.5 hover:bg-[hsl(var(--bg-tertiary))] rounded text-sm text-[hsl(var(--text-primary))] transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary)/0.6)] focus-visible:ring-offset-2 focus-visible:ring-offset-[hsl(var(--bg-secondary))]"
-              role="menuitem"
-            >
-              <CreditCard size={18} />
-              {t('editor:header.manageSubscription')}
-            </button>
             {currentProjectId && (
               <button
                 type="button"

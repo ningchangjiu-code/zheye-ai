@@ -2,11 +2,10 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "re
 import { useTranslation } from "react-i18next";
 import { useNavigate, useLocation, Outlet, Link } from "react-router-dom";
 import {
-  Home, LogOut, Menu, X, Zap, Library, FolderOpen
+  Home, LogOut, Menu, X, FolderOpen
 } from "../components/icons";
 import {
   ChevronDown,
-  CreditCard,
   Languages,
   Mail,
   Moon,
@@ -40,9 +39,6 @@ import { getUserDisplayName } from "../lib/userDisplayName";
 const NAV_ITEMS = [
   { id: "home", icon: Home, labelKey: "nav.home", path: "/dashboard" },
   { id: "projects", icon: FolderOpen, labelKey: "nav.projects", path: "/dashboard/projects" },
-  { id: "materials", icon: Library, labelKey: "nav.materials", path: "/dashboard/materials" },
-  { id: "skills", icon: Zap, labelKey: "nav.skills", path: "/dashboard/skills" },
-  { id: "billing", icon: CreditCard, labelKey: "nav.billing", path: "/dashboard/billing" },
 ];
 
 /** Account-menu segmented switches: icon and text segments share one 28px height. */
@@ -105,9 +101,6 @@ function DashboardContent() {
   // Determine active nav based on current route
   const getActiveNav = () => {
     if (location.pathname === "/dashboard/projects") return "projects";
-    if (location.pathname === "/dashboard/materials") return "materials";
-    if (location.pathname === "/dashboard/skills") return "skills";
-    if (location.pathname.startsWith("/dashboard/billing")) return "billing";
     return "home";
   };
   const activeNav = getActiveNav();

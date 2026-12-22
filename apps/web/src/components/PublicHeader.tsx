@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo, useCallback, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { LogOut, Menu, X, BookOpen, ChevronDown, BookText, CreditCard } from "lucide-react";
+import { LogOut, Menu, X, BookOpen, ChevronDown, BookText } from "lucide-react";
 import { Logo } from "./Logo";
 import { Button } from "./ui/Button";
 import { useAuth } from "../contexts/AuthContext";
@@ -22,7 +22,6 @@ interface PublicHeaderProps {
 }
 
 const HOME_HEADER_SOURCES = {
-  pricing: "header_nav_pricing",
   login: "header_nav_login",
   getStarted: "header_nav_get_started",
 } as const;
@@ -79,7 +78,6 @@ export function PublicHeader({
     const pathWithPlanIntent = withPlanIntent(path);
     return variant === "home" ? buildUpgradeUrl(pathWithPlanIntent, source) : pathWithPlanIntent;
   }, [variant, withPlanIntent]);
-  const pricingPath = withHomeAttributionSource("/pricing", HOME_HEADER_SOURCES.pricing);
   const loginPath = withHomeAttributionSource("/login", HOME_HEADER_SOURCES.login);
   const registerPath = withHomeAttributionSource("/register", HOME_HEADER_SOURCES.getStarted);
 
@@ -283,13 +281,6 @@ export function PublicHeader({
                   <BookText className="w-4 h-4" />
                   <span>{t('common:nav.docs')}</span>
                 </Link>
-                <Link
-                  to={pricingPath}
-                  className="min-h-[44px] px-3 text-sm text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] rounded transition-colors inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary)/0.6)] focus-visible:ring-offset-2 focus-visible:ring-offset-[hsl(var(--bg-secondary))]"
-                >
-                  <CreditCard className="w-4 h-4" />
-                  <span>{t('home:nav.pricing')}</span>
-                </Link>
               </>
             )}
 
@@ -401,15 +392,6 @@ export function PublicHeader({
                   <BookText size={16} />
                   <span>{t('common:nav.docs')}</span>
                 </Link>
-                <Link
-                  to={pricingPath}
-                  onClick={() => setShowMobileMenu(false)}
-                  className="flex min-h-[44px] items-center gap-3 px-3 py-2.5 hover:bg-[hsl(var(--bg-tertiary))] rounded text-sm text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary)/0.6)] focus-visible:ring-offset-2 focus-visible:ring-offset-[hsl(var(--bg-secondary))]"
-                  role="menuitem"
-                >
-                  <CreditCard size={16} />
-                  <span>{t('home:nav.pricing')}</span>
-                </Link>
 
                 {user ? (
                   <Button
@@ -464,15 +446,6 @@ export function PublicHeader({
                 >
                   <BookText size={16} />
                   <span>{t('common:nav.docs')}</span>
-                </Link>
-                <Link
-                  to={pricingPath}
-                  onClick={() => setShowMobileMenu(false)}
-                  className="flex min-h-[44px] items-center gap-3 px-3 py-2.5 hover:bg-[hsl(var(--bg-tertiary))] rounded text-sm text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary)/0.6)] focus-visible:ring-offset-2 focus-visible:ring-offset-[hsl(var(--bg-secondary))]"
-                  role="menuitem"
-                >
-                  <CreditCard size={16} />
-                  <span>{t('home:nav.pricing')}</span>
                 </Link>
               </>
             )}

@@ -103,7 +103,8 @@ async def test_dashboard_idea_adds_hint_for_model_only(agent_service, db_session
     model_user_turn = _author_part(state)
     assert model_user_turn.startswith(IDEA)
     assert hint in model_user_turn
-    assert "短篇小说" in hint
+    assert "作品的存储分类" in hint
+    assert "短篇小说" not in hint
     assert state["router_message"] == IDEA
 
     saved = db_session.exec(
@@ -192,9 +193,10 @@ async def test_english_hint_follows_force_en(agent_service, db_session, short_pr
 
 
 def test_unknown_project_type_falls_back_to_generic_label():
-    assert "「作品」" in first_message_hint(None, force_en=False)
-    assert "screenplay" not in first_message_hint("screenplay", force_en=True)
-    assert "短剧剧本" in first_message_hint("screenplay", force_en=False)
+    for project_type in (None, "novel", "short", "screenplay"):
+        assert first_message_hint(project_type, force_en=False) == first_message_hint(None, force_en=False)
+        assert first_message_hint(project_type, force_en=True) == first_message_hint(None, force_en=True)
+    assert "category" in first_message_hint("screenplay", force_en=True)
 
 
 @pytest.mark.asyncio

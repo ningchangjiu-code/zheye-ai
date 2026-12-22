@@ -51,11 +51,6 @@ vi.mock("../../components/PublicHeader", () => ({
 }));
 
 import HomePage from "../HomePage";
-import {
-  PREFERRED_PROJECT_TYPE_STORAGE_KEY,
-  getPreferredProjectType,
-  setPreferredProjectType,
-} from "../../lib/preferredProjectType";
 
 const setupMatchMedia = (reducedMotion: boolean) => {
   return vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
@@ -163,21 +158,13 @@ describe("HomePage reduced-motion carousel behavior", () => {
     expect(controls).toHaveTextContent("1 / 3");
   });
 
-  it("gives every project type card the same anchored content slots", () => {
+  it("keeps the public writing entry free of project-format and subscription pitches", () => {
     setupMatchMedia(true);
+    render(<MemoryRouter><HomePage /></MemoryRouter>);
 
-    render(
-      <MemoryRouter>
-        <HomePage />
-      </MemoryRouter>
-    );
-
-    for (const type of ["novel", "short", "screenplay"]) {
-      const card = screen.getByTestId(`home-project-type-card-${type}`);
-      expect(card.querySelector('[data-card-slot="header"]')).not.toBeNull();
-      expect(card.querySelector('[data-card-slot="description"]')).not.toBeNull();
-      expect(card.querySelector('[data-card-slot="features"]')).not.toBeNull();
-    }
+    expect(screen.queryByText(/home:projectTypes\./)).not.toBeInTheDocument();
+    expect(screen.queryByText(/home:pricingTeaser\./)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "home:hero.cta" })).toBeInTheDocument();
   });
 
   it("does not render invented social-proof metrics", () => {
@@ -211,115 +198,20 @@ describe("HomePage reduced-motion carousel behavior", () => {
     expect(screen.getByText("home:footer.copyright|year=2031")).toBeInTheDocument();
   });
 
-  it("adds source attribution and preserves plan for core homepage CTA entries", () => {
+  it("adds source attribution and preserves plan for the writing entry", () => {
     setupMatchMedia(true);
 
     render(
       <MemoryRouter initialEntries={["/?plan=pro"]}>
         <HomePage />
       </MemoryRouter>
-    );
-
-    expect(screen.getByRole("link", { name: "home:pricingTeaser.viewPricing" })).toHaveAttribute(
-      "href",
-      "/pricing?plan=pro&source=home_pricing_teaser"
     );
 
     fireEvent.click(screen.getByRole("button", { name: "home:hero.cta" }));
     expect(mockNavigate).toHaveBeenLastCalledWith("/register?plan=pro&source=home_hero");
 
-    fireEvent.click(screen.getByRole("button", { name: "home:pricingTeaser.primaryCta" }));
-    expect(mockNavigate).toHaveBeenLastCalledWith("/register?plan=pro&source=home_pricing_teaser");
-
     fireEvent.click(screen.getByRole("button", { name: "home:cta.button" }));
     expect(mockNavigate).toHaveBeenLastCalledWith("/register?plan=pro&source=home_cta");
-  });
-
-  it("adds source attribution for project type card entry", () => {
-    setupMatchMedia(true);
-
-    render(
-      <MemoryRouter initialEntries={["/?plan=pro"]}>
-        <HomePage />
-      </MemoryRouter>
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /home:projectTypes\.novel\.name/ }));
-    expect(mockNavigate).toHaveBeenCalledWith("/register?plan=pro&source=home_project_type_card");
-  });
-
-  it("remembers the clicked project type before continuing to sign-up", () => {
-    setupMatchMedia(true);
-    localStorage.removeItem(PREFERRED_PROJECT_TYPE_STORAGE_KEY);
-    const order: string[] = [];
-    mockNavigate.mockImplementation(() => {
-      order.push(`navigate:${getPreferredProjectType() ?? "none"}`);
-    });
-
-    render(
-      <MemoryRouter>
-        <HomePage />
-      </MemoryRouter>
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /home:projectTypes\.screenplay\.name/ }));
-
-    expect(getPreferredProjectType()).toBe("screenplay");
-    // The preference is stored before navigation, so the dashboard sees it.
-    expect(order).toEqual(["navigate:screenplay"]);
-    expect(mockNavigate).toHaveBeenCalledWith("/register?source=home_project_type_card");
-
-    fireEvent.click(screen.getByRole("button", { name: /home:projectTypes\.short\.name/ }));
-    expect(getPreferredProjectType()).toBe("short");
-    localStorage.removeItem(PREFERRED_PROJECT_TYPE_STORAGE_KEY);
-  });
-
-  it("renders project type cards as keyboard-focusable buttons", () => {
-    setupMatchMedia(true);
-
-    render(
-      <MemoryRouter>
-        <HomePage />
-      </MemoryRouter>
-    );
-
-    const novelCard = screen.getByRole("button", { name: /home:projectTypes\.novel\.name/ });
-    expect(novelCard.className).toContain("focus-visible:ring-2");
-  });
-
-  it("stores an authenticated public-entry choice only for that account", () => {
-    setupMatchMedia(true);
-    mockAuthState.user = { id: "A" };
-    setPreferredProjectType("short", "A");
-    render(<MemoryRouter><HomePage /></MemoryRouter>);
-
-    fireEvent.click(screen.getByTestId("home-project-type-card-screenplay"));
-
-    expect(getPreferredProjectType("A")).toBe("screenplay");
-    expect(getPreferredProjectType("B")).toBeNull();
-    expect(getPreferredProjectType()).toBeNull();
-    expect(mockNavigate).toHaveBeenCalledWith("/dashboard");
-  });
-
-  it("shows an opening state on the clicked type card while the sign-up page loads", () => {
-    setupMatchMedia(true);
-
-    render(
-      <MemoryRouter>
-        <HomePage />
-      </MemoryRouter>
-    );
-
-    const dramaCard = screen.getByTestId("home-project-type-card-screenplay");
-    expect(dramaCard).toHaveAttribute("aria-busy", "false");
-    expect(screen.queryByTestId("home-project-type-card-opening")).not.toBeInTheDocument();
-
-    fireEvent.click(dramaCard);
-
-    expect(dramaCard).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByTestId("home-project-type-card-opening")).toHaveTextContent("home:projectTypes.opening");
-    expect(screen.getByTestId("home-project-type-card-novel")).toHaveAttribute("aria-busy", "false");
-    localStorage.removeItem(PREFERRED_PROJECT_TYPE_STORAGE_KEY);
   });
 
   it("falls back to login entry while keeping source attribution when registration is disabled", () => {
@@ -335,7 +227,5 @@ describe("HomePage reduced-motion carousel behavior", () => {
     fireEvent.click(screen.getByRole("button", { name: "home:hero.cta" }));
     expect(mockNavigate).toHaveBeenCalledWith("/login?plan=pro&source=home_hero");
 
-    fireEvent.click(screen.getByRole("button", { name: /home:projectTypes\.novel\.name/ }));
-    expect(mockNavigate).toHaveBeenCalledWith("/login?plan=pro&source=home_project_type_card");
   });
 });

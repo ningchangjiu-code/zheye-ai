@@ -79,6 +79,22 @@ def _add_quota(db: Session, user_id: str, **kw) -> UsageQuota:
 
 
 @pytest.mark.unit
+def test_production_creative_mode_ignores_subscription_entitlements(monkeypatch):
+    monkeypatch.delenv("CREATIVE_MODE_UNLIMITED", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    assert quota_service.get_plan_feature(None, "ai_conversations_per_day") == -1
+    assert quota_service.get_plan_feature(None, "ai_conversations_lifetime") == -1
+    assert quota_service.get_plan_feature(None, "max_projects") == -1
+    assert quota_service.get_plan_feature(None, "custom_skills") == -1
+    assert quota_service.get_plan_feature(None, "materials_library_access") is True
+
+    monkeypatch.setenv("CREATIVE_MODE_UNLIMITED", "false")
+    assert quota_service.get_plan_feature(None, "ai_conversations_per_day") == 3
+    assert quota_service.get_plan_feature(None, "materials_library_access") is False
+
+
+@pytest.mark.unit
 def test_user_quota_plan_resolution_and_feature_access(db_session: Session, test_user, free_plan, pro_plan):
     assert quota_service.get_user_quota(db_session, test_user.id) is None
     q = _add_quota(db_session, test_user.id, ai_conversations_used=5)

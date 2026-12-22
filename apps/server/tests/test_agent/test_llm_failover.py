@@ -38,6 +38,32 @@ def _ok(content: str = "ok"):
     )
 
 
+def test_account_owned_provider_overrides_deployment_and_resets(monkeypatch):
+    monkeypatch.setenv("LLM_PRIMARY_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deployment-key")
+    monkeypatch.delenv("LLM_BACKUP_PROVIDER", raising=False)
+    provider = llm_providers.user_model_provider(
+        provider="my-openai-compatible",
+        model="writer-model",
+        base_url="https://models.example/v1",
+        api_key="author-key",
+    )
+
+    assert llm_providers.configured_providers()[0].api_key == "deployment-key"
+    token = llm_providers.set_request_provider(provider)
+    try:
+        selected = llm_providers.configured_providers()
+        assert len(selected) == 1
+        assert selected[0].model == "writer-model"
+        assert selected[0].base_url == "https://models.example/v1"
+        assert selected[0].api_key == "author-key"
+        assert selected[0].user_owned is True
+    finally:
+        llm_providers.reset_request_provider(token)
+
+    assert llm_providers.configured_providers()[0].api_key == "deployment-key"
+
+
 class _Provider:
     """A fake provider endpoint: answers from a script and records requests."""
 

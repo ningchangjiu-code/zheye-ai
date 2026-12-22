@@ -7,11 +7,7 @@ from typing import Any
 
 from sqlmodel import Session, select
 
-from core.error_codes import ErrorCode
-from core.error_handler import APIException
 from database import sync_engine
-
-from agent.folio import genre_instructions
 
 from .base import (
     get_base_prompt,
@@ -215,9 +211,8 @@ ENGLISH_PROJECT_TYPE_CONFIG: dict[str, dict[str, Any]] = {
 
 
 def get_genre_norms(project_type: str, *, force_en: bool = False) -> str:
-    """Return the in-code genre norms appended after the DB config ("" when none)."""
-    norms_map = GENRE_NORMS_EN if force_en else GENRE_NORMS
-    return genre_instructions(norms_map.get(project_type, ""), project_type)
+    """Legacy compatibility accessor. Project categories no longer inject writing norms."""
+    return ""
 
 
 def _load_db_configs() -> dict[str, dict[str, Any]]:
@@ -281,43 +276,56 @@ def get_prompt_parts_for_project_type(
     force_en: bool = False,
 ) -> tuple[str, str]:
     """
-    Return ``(static_prefix, project_suffix)`` for a project type.
+    Return the category-independent agent prompt.
 
-    ``static_prefix`` contains only cross-project static rules (base protocols,
-    DB type config, and in-code genre norms) so callers can append global loop
-    rules and skill catalogs before the project-specific UUID suffix.
-
-    Missing or inactive configurations fail explicitly; no cross-type fallback.
+    ``project_type`` remains in the signature for older callers and stored prompt
+    rows remain available to admin migration tools. Neither the project category
+    nor those rows select model instructions. Only this project's existing folder
+    IDs are included so tools can safely place files without imposing an outline,
+    character sheet, or project format.
     """
-    db_configs = _load_db_configs()
-    config = db_configs.get(project_type)
-
-    if config is None:
-        raise APIException(
-            error_code=ErrorCode.SERVICE_UNAVAILABLE,
-            status_code=503,
-            detail={
-                "message": "Writing configuration is unavailable. An administrator must configure and reload this project type.",
-                "project_type": project_type,
-            },
-        )
-
-    effective_config = config
-    if force_en and project_type in ENGLISH_PROJECT_TYPE_CONFIG:
-        effective_config = {
-            **ENGLISH_PROJECT_TYPE_CONFIG[project_type],
-            "include_dialogue_guidelines": config.get("include_dialogue_guidelines", True),
-        }
-
-    static_prefix = get_base_prompt_static_prefix(effective_config, force_en=force_en)
-    genre_norms = get_genre_norms(project_type, force_en=force_en)
-    if genre_norms:
-        static_prefix = f"{static_prefix}\n\n{genre_norms}"
+    generic_config = _generic_project_prompt_config(force_en)
+    static_prefix = get_base_prompt_static_prefix(generic_config, force_en=force_en)
 
     project_suffix = get_base_prompt_project_suffix(
-        project_id, folder_ids, effective_config, force_en=force_en
+        project_id,
+        folder_ids,
+        generic_config,
+        force_en=force_en,
+        include_character_detection=False,
     )
     return static_prefix, project_suffix
+
+
+def _generic_project_prompt_config(force_en: bool) -> dict[str, Any]:
+    if force_en:
+        return {
+            "role_definition": (
+                "You are the author's AI creative partner for a writing project. Understand the author's current request and the project as it exists. "
+                "The project's stored category and folder names are organizational metadata, not instructions about story format or a required workflow. "
+                "Follow the format, scope, voice, and length the author asks for."
+            ),
+            "capabilities": "",
+            "directory_structure": (
+                "Use the author's existing project organization where it fits. Do not impose a folder structure, outline, character sheet, or other reference file."
+            ),
+            "content_structure": "",
+            "file_types": "",
+            "writing_guidelines": "",
+            "include_dialogue_guidelines": True,
+        }
+    return {
+        "role_definition": (
+            "你是作者的 AI 创作伙伴。先理解作者本轮的意图和作品现状。作品类型与文件夹名称只是组织资料的信息，不规定作品格式或创作流程。"
+            "按照作者提出的格式、范围、文风和篇幅交流、查阅、创作或整理。"
+        ),
+        "capabilities": "",
+        "directory_structure": "沿用作品已有的资料组织方式；不强加目录结构、大纲、人物卡或其他参考文件。",
+        "content_structure": "",
+        "file_types": "",
+        "writing_guidelines": "",
+        "include_dialogue_guidelines": True,
+    }
 
 
 def get_prompt_for_project_type(

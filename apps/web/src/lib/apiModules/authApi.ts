@@ -1,6 +1,7 @@
 import { getApiBase, getCurrentRequestLanguage, readApiError } from "../apiClient";
 import type { Acquisition } from "../acquisition";
 import type { LocaleLanguage } from "../localeNamespaces";
+import { api } from "../apiClient";
 
 /**
  * Authentication API endpoints.
@@ -9,6 +10,14 @@ import type { LocaleLanguage } from "../localeNamespaces";
  * These endpoints do not require authentication (except token refresh).
  */
 export const authApi = {
+  getModelConnection: async () => {
+    return api.get<ModelConnectionPreferences>("/api/auth/me/model-connection");
+  },
+
+  updateModelConnection: async (data: UpdateModelConnectionPreferences) => {
+    return api.put<ModelConnectionPreferences>("/api/auth/me/model-connection", data);
+  },
+
   correctRegistrationEmail: async (data: {
     email: string;
     password: string;
@@ -96,3 +105,20 @@ export const authApi = {
     return response.json();
   },
 };
+
+export interface ModelConnectionPreferences {
+  provider: string | null;
+  base_url: string | null;
+  model: string | null;
+  api_key_set: boolean;
+  api_key_hint: string | null;
+  updated_at: string | null;
+}
+
+export interface UpdateModelConnectionPreferences {
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+}

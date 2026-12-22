@@ -49,6 +49,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -220,6 +221,7 @@ class ModelProvider:
     # Resolved per-attempt stream timeouts (0 disables that phase; negative sentinel resolves from kind).
     first_event_timeout_s: float = -1.0
     stream_idle_timeout_s: float = -1.0
+    user_owned: bool = False
 
     def __post_init__(self) -> None:
         if self.first_event_timeout_s < 0:
@@ -245,6 +247,8 @@ class ModelProvider:
 
     def request_options(self, *, thinking_enabled: bool = True, reasoning_effort: str | None = None) -> dict[str, Any]:
         """Provider-specific Chat Completions kwargs for a reasoning preference."""
+        if self.user_owned:
+            return {}
         options: dict[str, Any] = {}
         if not thinking_enabled and self.kind.can_disable_thinking:
             options["extra_body"] = {"thinking": {"type": "disabled"}}
@@ -266,10 +270,61 @@ class ModelProvider:
         cache_key = prompt_cache_key_for_session(session_id)
         if cache_key:
             options["prompt_cache_key"] = cache_key
+        if self.user_owned:
+            return options
         effort = self.reasoning_effort_for(reasoning_effort, thinking_enabled=thinking_enabled)
         if effort:
             options["reasoning"] = {"effort": effort}
         return options
+
+
+# A user-owned OpenAI-compatible connection is scoped to one Agent request. A
+# ContextVar keeps it isolated across concurrent requests and is copied into
+# asyncio.to_thread calls used by provider failover and context preparation.
+_request_provider: ContextVar[ModelProvider | None] = ContextVar("request_llm_provider", default=None)
+
+
+def set_request_provider(provider: ModelProvider | None) -> Token[ModelProvider | None]:
+    """Temporarily select an account-owned provider for the current request."""
+    return _request_provider.set(provider)
+
+
+def reset_request_provider(token: Token[ModelProvider | None]) -> None:
+    _request_provider.reset(token)
+
+
+def request_provider_is_user_owned() -> bool:
+    provider = _request_provider.get()
+    return bool(provider and provider.user_owned)
+
+
+def user_model_provider(*, provider: str, model: str, base_url: str, api_key: str) -> ModelProvider:
+    """Build an OpenAI-compatible user provider with conservative chat defaults."""
+    provider_name = provider.strip().lower() or "custom"
+    kind = replace(
+        DEEPSEEK,
+        name=provider_name,
+        api_key_env="",
+        base_url_env="",
+        default_base_url=base_url,
+        can_disable_thinking=True,
+        requires_tool_turn_reasoning=False,
+        reasoning_effort_env=None,
+        default_reasoning_effort=None,
+        api_surface_env=None,
+        default_api_surface=API_SURFACE_CHAT_COMPLETIONS,
+    )
+    return ModelProvider(
+        slot=SLOT_PRIMARY,
+        kind=kind,
+        model=model.strip(),
+        api_key=api_key,
+        base_url=base_url.rstrip("/"),
+        reasoning_effort=None,
+        key_slot=KEY_SLOT_PRIMARY,
+        api_surface=API_SURFACE_CHAT_COMPLETIONS,
+        user_owned=True,
+    )
 
 
 def _kind(name: str, env_name: str) -> ProviderKind:
@@ -654,6 +709,10 @@ def configured_providers(
     # together; the session decides that run's sticky key slot (via Redis idle sliding TTL,
     # failing open to deterministic HMAC). Do not route on a client-controlled request id.
     from utils.request_context import get_agent_run_id
+
+    request_provider = _request_provider.get()
+    if request_provider is not None:
+        return [request_provider]
 
     run_id = get_agent_run_id()
     primary = _build_provider(

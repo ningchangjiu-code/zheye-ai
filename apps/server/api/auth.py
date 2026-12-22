@@ -25,6 +25,7 @@ from models import (
     ACTIVATION_EVENT_SIGNUP_SUCCESS,
     RefreshTokenRecord,
     User,
+    UserPreference,
 )
 from services.core.auth_service import (
     ALLOW_LEGACY_REFRESH_WITHOUT_JTI,
@@ -46,6 +47,14 @@ from services.core.auth_service import (
 from services.core.registration_email_policy import ensure_registration_email_allowed
 from services.features import password_reset_service
 from services.features.activation_event_service import activation_event_service
+from services.features.model_preference_service import (
+    api_key_hint,
+    encrypt_api_key,
+    validate_base_url,
+)
+from services.features.model_preference_service import (
+    get_or_create as get_model_preference,
+)
 from services.features.registration_recovery_service import correct_registration_email
 from services.features.user_preference_service import get_ui_language, normalize_ui_language, set_ui_language
 from services.features.verification_service import clear_registration_verification, send_verification_code
@@ -976,6 +985,105 @@ class UserPreferencesResponse(BaseModel):
 class UpdateUserPreferencesRequest(BaseModel):
     ui_language: str = Field(min_length=2, max_length=16)
     only_if_unset: bool = False
+
+
+class ModelConnectionResponse(BaseModel):
+    provider: str | None
+    base_url: str | None
+    model: str | None
+    api_key_set: bool
+    api_key_hint: str | None
+    updated_at: datetime | None
+
+
+class UpdateModelConnectionRequest(BaseModel):
+    provider: str = Field(min_length=1, max_length=64)
+    base_url: str = Field(min_length=1, max_length=500)
+    model: str = Field(min_length=1, max_length=200)
+    api_key: str | None = Field(default=None, max_length=4096)
+    clear_api_key: bool = False
+
+
+def _model_connection_response(preference: UserPreference) -> ModelConnectionResponse:
+    return ModelConnectionResponse(
+        provider=preference.model_provider,
+        base_url=preference.model_base_url,
+        model=preference.model_name,
+        api_key_set=bool(preference.model_api_key_ciphertext),
+        api_key_hint=preference.model_api_key_hint,
+        updated_at=preference.updated_at,
+    )
+
+
+@router.get("/me/model-connection", response_model=ModelConnectionResponse)
+def get_current_model_connection(
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+):
+    preference = session.get(UserPreference, current_user.id)
+    if preference is None:
+        return ModelConnectionResponse(
+            provider=None,
+            base_url=None,
+            model=None,
+            api_key_set=False,
+            api_key_hint=None,
+            updated_at=None,
+        )
+    return _model_connection_response(preference)
+
+
+@router.put("/me/model-connection", response_model=ModelConnectionResponse)
+def update_current_model_connection(
+    request: UpdateModelConnectionRequest,
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+):
+    try:
+        base_url = validate_base_url(request.base_url)
+    except ValueError as exc:
+        raise APIException(
+            error_code=ErrorCode.VALIDATION_ERROR,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    provider = request.provider.strip().lower()
+    model = request.model.strip()
+    if not provider or not model:
+        raise APIException(
+            error_code=ErrorCode.VALIDATION_ERROR,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="provider and model are required",
+        )
+    preference = get_model_preference(session, current_user.id)
+    preference.model_provider = provider
+    preference.model_base_url = base_url
+    preference.model_name = model
+    if request.clear_api_key:
+        preference.model_api_key_ciphertext = None
+        preference.model_api_key_hint = None
+    elif request.api_key is not None:
+        api_key = request.api_key.strip()
+        if not api_key:
+            raise APIException(
+                error_code=ErrorCode.VALIDATION_ERROR,
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="api_key cannot be empty",
+            )
+        try:
+            preference.model_api_key_ciphertext = encrypt_api_key(api_key)
+        except RuntimeError as exc:
+            raise APIException(
+                error_code=ErrorCode.SERVICE_UNAVAILABLE,
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+        preference.model_api_key_hint = api_key_hint(api_key)
+    preference.updated_at = utcnow()
+    session.add(preference)
+    session.commit()
+    session.refresh(preference)
+    return _model_connection_response(preference)
 
 
 @router.put("/me/preferences", response_model=UserPreferencesResponse)

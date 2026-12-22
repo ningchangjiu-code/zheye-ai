@@ -6,7 +6,8 @@
     "subscription": "Langganan",
     "points": "Poin",
     "referral": "Undang Teman",
-    "agent": "Kunci API"
+    "agent": "Kunci akses",
+    "models": "API Model"
   },
   "profile": {
     "anonymous": "Anonim",

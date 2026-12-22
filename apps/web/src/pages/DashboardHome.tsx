@@ -1,19 +1,16 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { logger } from "../lib/logger";
-import { Book, FileText, Clapperboard, Sparkles } from "../components/icons";
+import { Book, Sparkles } from "../components/icons";
 import { DashboardPageHeader } from "../components/dashboard/DashboardPageHeader";
 import { DashboardSearchBar } from "../components/dashboard/DashboardSearchBar";
 import { DashboardEmptyState } from "../components/dashboard/DashboardEmptyState";
 import { ProjectCard } from "../components/dashboard/ProjectCard";
 import { ProjectDeleteConfirmDialog } from "../components/dashboard/ProjectDeleteConfirmDialog";
 import { filterAndSortProjects, useProjectDeleteDialog } from "../hooks/useProjectList";
-import { PROJECT_TYPE_STYLES } from "../components/dashboard/projectTypeStyles";
 import { Button } from "../components/ui/Button";
-import { projectApi } from "../lib/api";
-import type { ProjectTemplate } from "../lib/api";
 import { ApiError } from "../lib/apiClient";
 import { handleApiError } from "../lib/errorHandler";
 import { toast } from "../lib/toast";
@@ -29,26 +26,15 @@ import {
 } from "../lib/workbenchBootstrap";
 import type { Project, ProjectType } from "../types";
 import { useIsMobile, useIsTablet } from "../hooks/useMediaQuery";
-import { useSlidingIndicator } from "../hooks/useSlidingIndicator";
-import { QuotaBadge } from "../components/subscription/QuotaBadge";
-import { UpgradePromptModal } from "../components/subscription/UpgradePromptModal";
-import { IdeaQuotaWallModal } from "../components/subscription/IdeaQuotaWallModal";
 import { reportActivationEvent } from "../lib/activationEvents";
-import { useAiMessageQuota } from "../hooks/useAiMessageQuota";
-import { readHeldDashboardIdea, useHeldDashboardIdea } from "../hooks/useHeldDashboardIdea";
-import { getUpgradePromptDefinition } from "../config/upgradeExperience";
 import { FirstWorkEntry } from "../components/dashboard/FirstWorkEntry";
 import { untouchedFirstWork, useFirstWork } from "../hooks/useFirstWork";
 import { firstWorkQueryKey, type FirstWorkState } from "../lib/firstWorkApi";
-import { useDashboardProjectType } from "../hooks/useDashboardProjectType";
 import { MAX_AGENT_MESSAGE_CHARS } from "../lib/agentLimits";
 import { DRAFT_IMPORT_ACCEPT, useDraftImport } from "../hooks/useDraftImport";
 import { requestChatOnOpen } from "../lib/pendingInspiration";
 import { Upload } from "lucide-react";
 import { DashboardBannerSlot } from "../components/announcements/DashboardBannerSlot";
-import { PREFERABLE_PROJECT_TYPES, isPreferableProjectType } from "../lib/preferredProjectType";
-
-const TEMPLATES_STALE_TIME_MS = 30 * 60 * 1000;
 
 /** A default name the author already uses gets the next number (「我的小说 2」), so the list never shows twins. */
 function uniqueWorkName(base: string, projects: ReadonlyArray<{ name: string }>): string {
@@ -59,84 +45,27 @@ function uniqueWorkName(base: string, projects: ReadonlyArray<{ name: string }>)
   return `${base} ${number}`;
 }
 
-interface ProjectTypeConfigItem {
-  icon: React.ComponentType<{ className?: string }>;
-  labelKey: string;
-  colorClass: string;
-  bgClass: string;
-  gradientFrom: string;
-  gradientTo: string;
-  placeholderKey: string;
-  descriptionKey: string;
-}
-
-const PROJECT_TYPE_CONFIG: Record<ProjectType, ProjectTypeConfigItem> = {
-  novel: {
-    icon: Book,
-    labelKey: 'projectType.novel.name',
-    colorClass: PROJECT_TYPE_STYLES.novel.colorClass,
-    bgClass: PROJECT_TYPE_STYLES.novel.bgClass,
-    gradientFrom: PROJECT_TYPE_STYLES.novel.gradientFrom,
-    gradientTo: PROJECT_TYPE_STYLES.novel.gradientTo,
-    placeholderKey: 'inspiration.novelPlaceholder',
-    descriptionKey: 'inspiration.novelDesc',
-  },
-  short: {
-    icon: FileText,
-    labelKey: 'projectType.short.name',
-    colorClass: PROJECT_TYPE_STYLES.short.colorClass,
-    bgClass: PROJECT_TYPE_STYLES.short.bgClass,
-    gradientFrom: PROJECT_TYPE_STYLES.short.gradientFrom,
-    gradientTo: PROJECT_TYPE_STYLES.short.gradientTo,
-    placeholderKey: 'inspiration.shortPlaceholder',
-    descriptionKey: 'inspiration.shortDesc',
-  },
-  screenplay: {
-    icon: Clapperboard,
-    labelKey: 'projectType.screenplay.name',
-    colorClass: PROJECT_TYPE_STYLES.screenplay.colorClass,
-    bgClass: PROJECT_TYPE_STYLES.screenplay.bgClass,
-    gradientFrom: PROJECT_TYPE_STYLES.screenplay.gradientFrom,
-    gradientTo: PROJECT_TYPE_STYLES.screenplay.gradientTo,
-    placeholderKey: 'inspiration.screenplayPlaceholder',
-    descriptionKey: 'inspiration.screenplayDesc',
-  },
-};
-
 interface DashboardInspirationComposerProps {
-  userId: string | null;
   isMobile: boolean;
   projects: Project[];
-  templates: Record<string, ProjectTemplate> | null;
-  availableProjectTypes: readonly ProjectType[];
   activeTab: ProjectType;
-  setActiveTab: (type: ProjectType) => void;
-  rememberCreatedType: (type: ProjectType) => void;
   startInFirstWork: { projectId: string; fileId: string } | null;
   contextCreateProject: (name: string, description?: string, projectType?: ProjectType) => Promise<Project>;
-  onQuotaProjectsExceeded: () => void;
 }
 
 /**
  * Isolated composer holding `inspiration` keystroke state so typing in the
- * textarea never re-renders the Dashboard header, QuotaBadge, or ProjectCard grid.
+ * textarea never re-renders the Dashboard header or ProjectCard grid.
  */
 const DashboardInspirationComposer = React.memo(function DashboardInspirationComposer({
-  userId,
   isMobile,
   projects,
-  templates,
-  availableProjectTypes,
   activeTab,
-  setActiveTab,
-  rememberCreatedType,
   startInFirstWork,
   contextCreateProject,
-  onQuotaProjectsExceeded,
 }: DashboardInspirationComposerProps) {
-  const { t, i18n } = useTranslation(['dashboard', 'home', 'common', 'chat']);
+  const { t } = useTranslation(['dashboard', 'home', 'common', 'chat']);
   const navigate = useNavigate();
-  const projectQuotaUpgradePrompt = getUpgradePromptDefinition("project_quota_blocked");
 
   const [isQuickCreating, setIsQuickCreating] = useState(false);
   const draftInputRef = useRef<HTMLInputElement>(null);
@@ -147,28 +76,11 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
     return () => { mountedRef.current = false; };
   }, []);
 
-  // An idea held back while today's AI messages were used up comes back after a reload.
-  const [inspiration, setInspiration] = useState(() => readHeldDashboardIdea(userId ?? undefined));
+  const [inspiration, setInspiration] = useState("");
   const inspirationTooLong = inspiration.length > MAX_AGENT_MESSAGE_CHARS;
-  const aiMessageQuota = useAiMessageQuota();
-  useHeldDashboardIdea(userId ?? undefined, inspiration, aiMessageQuota.exhausted);
-  const [showIdeaQuotaModal, setShowIdeaQuotaModal] = useState(false);
-
-  const getTranslatedConfig = (type: string | undefined) => {
-    const rawType = type ?? "";
-    const safeType = isPreferableProjectType(rawType) ? rawType : "novel";
-    const config = PROJECT_TYPE_CONFIG[safeType];
-    return {
-      ...config,
-      label: t(config.labelKey),
-      placeholder: t(config.placeholderKey),
-      description: t(config.descriptionKey),
-    };
-  };
 
   /**
-   * 「已有稿子？导入」: a new work of the selected type named after the file, its chapters
-   * imported (no model call), opened on chapter 1. Picking happens first, so cancelling the
+   * Import a manuscript as a new work without a model call. Picking happens first, so cancelling the
    * file picker creates nothing.
    */
   const handleImportDrafts = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -177,7 +89,7 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
     if (picked.length === 0 || isQuickCreating || isImportingDrafts) return;
     setIsQuickCreating(true);
     const stem = picked[0].name.replace(/\.(txt|md)$/i, "").trim().slice(0, 40);
-    const name = uniqueWorkName(stem || templates?.[activeTab]?.default_project_name || t(`defaults.${activeTab}`) || t('defaults.untitled'), projects);
+    const name = uniqueWorkName(stem || t('defaults.untitled'), projects);
     try {
       const project = await contextCreateProject(name, undefined, activeTab);
       if (!project.id) {
@@ -185,24 +97,13 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
         toast.error(t('common:operationFailed'));
         return;
       }
-      rememberCreatedType(activeTab);
       const { files: created } = await importDrafts(project.id, picked, "dashboard");
       // The author already went elsewhere: do not pull them back to the new work.
       if (!mountedRef.current) return;
       // A failed upload still opens the new work, where the empty state offers the import again.
       navigate(created.length ? `/project/${project.id}?file=${encodeURIComponent(created[0].id)}` : `/project/${project.id}`);
     } catch (error) {
-      if (!(error instanceof ApiError && error.status === 401)) {
-        if (
-          error instanceof ApiError &&
-          error.errorCode === "ERR_QUOTA_PROJECTS_EXCEEDED" &&
-          projectQuotaUpgradePrompt.surface === "modal"
-        ) {
-          onQuotaProjectsExceeded();
-        } else {
-          toast.error(handleApiError(error));
-        }
-      }
+      if (!(error instanceof ApiError && error.status === 401)) toast.error(handleApiError(error));
     } finally {
       setIsQuickCreating(false);
     }
@@ -220,12 +121,6 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
     if (isQuickCreating || inspirationTooLong) return;
 
     const insp = inspiration.trim();
-    if (insp && aiMessageQuota.exhausted) {
-      void reportActivationEvent(userId, { event_name: "ai_send_blocked_quota", surface: "dashboard", is_mobile: isMobile });
-      setShowIdeaQuotaModal(true);
-      return;
-    }
-
     if (startInFirstWork) {
       const { projectId, fileId } = startInFirstWork;
       try {
@@ -243,7 +138,7 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
 
     setIsQuickCreating(true);
     const defaultName = uniqueWorkName(
-      templates?.[activeTab]?.default_project_name || t(`defaults.${activeTab}`) || t('defaults.untitled'),
+      t('defaults.untitled'),
       projects,
     );
 
@@ -264,41 +159,24 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
       // Store inspiration to localStorage for ChatPanel auto-send (if provided)
       if (insp) storeInspiration(projectId, insp);
 
-      rememberCreatedType(activeTab);
-
       // Clean up form state
       setInspiration("");
 
       navigate(`/project/${projectId}`);
     } catch (error) {
-      if (!(error instanceof ApiError && error.status === 401)) {
-        if (
-          error instanceof ApiError &&
-          error.errorCode === "ERR_QUOTA_PROJECTS_EXCEEDED" &&
-          projectQuotaUpgradePrompt.surface === "modal"
-        ) {
-          onQuotaProjectsExceeded();
-        } else {
-          toast.error(handleApiError(error));
-        }
-      }
+      if (!(error instanceof ApiError && error.status === 401)) toast.error(handleApiError(error));
     } finally {
       setIsQuickCreating(false);
     }
   };
 
-  const { containerRef: typeTabsRef, indicatorRef: typeTabsIndicatorRef } = useSlidingIndicator<HTMLDivElement>(
-    activeTab,
-    [isMobile, availableProjectTypes.join(","), i18n.language],
-  );
-
-  // One example premise, marked 「例如：」 so it never reads as text already filled in; the first
-  // reply writes an opening from even a vague idea, so it needs no instructions about what to produce.
-  const resolvedInspirationPlaceholder = t(`dashboard:inspiration.example.${activeTab}`);
+  const resolvedInspirationPlaceholder = t("dashboard:inspiration.freeformPlaceholder", {
+    defaultValue: "写下一点灵感，也可以直接开始写作",
+  });
 
   return (
     <>
-      {/* One surface owns the idea, its format and the creation action. */}
+      {/* One quiet surface accepts an idea or starts a blank work. */}
       <div className="dashboard-composer" data-testid="dashboard-composer">
         <textarea
           placeholder={resolvedInspirationPlaceholder}
@@ -323,43 +201,7 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
             {t('chat:input.tooLong', { count: inspiration.length, max: MAX_AGENT_MESSAGE_CHARS })}
           </p>
         )}
-        <div className="dashboard-composer-footer">
-          <div ref={typeTabsRef} className="group/seg relative flex flex-wrap items-center gap-1" data-testid="dashboard-project-type-tabs">
-            <span
-              ref={typeTabsIndicatorRef}
-              aria-hidden="true"
-              data-animate="false"
-              data-testid="dashboard-type-indicator"
-              className="pointer-events-none absolute top-0 left-0 rounded-lg bg-[hsl(var(--accent-primary)/0.15)] opacity-0 motion-segmented-indicator"
-            />
-            {availableProjectTypes.map((type) => {
-              const config = getTranslatedConfig(type);
-              const isActive = activeTab === type;
-              return (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => setActiveTab(type)}
-                  aria-pressed={isActive}
-                  data-segment-active={isActive ? "true" : undefined}
-                  className={`
-                    relative z-10 dashboard-type-button flex items-center gap-2 rounded-lg font-medium transition-[color,transform] duration-[var(--duration-instant)] ease-[var(--ease-standard)] active:scale-[0.975] motion-reduce:active:scale-100 border-transparent! border touch-target
-                    ${isMobile
-                      ? "px-2.5 py-2 text-xs"
-                      : "px-3 py-2 text-sm"
-                    }
-                    ${isActive
-                      ? "bg-[hsl(var(--accent-primary)/0.15)] group-data-[indicator-ready=true]/seg:bg-transparent text-[hsl(var(--accent-primary))] border-transparent!"
-                      : "text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-secondary)/0.5)] border-transparent"
-                    }
-                  `}
-                >
-                  <config.icon className={isMobile ? "w-3.5 h-3.5" : "w-4 h-4"} />
-                  {config.label}
-                </button>
-              );
-            })}
-          </div>
+        <div className="dashboard-composer-footer justify-end">
           <Button
             onClick={() => void handleQuickCreate()}
             isLoading={isQuickCreating}
@@ -399,20 +241,12 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
         </button>
       </div>
 
-      <IdeaQuotaWallModal
-        open={showIdeaQuotaModal}
-        onClose={() => setShowIdeaQuotaModal(false)}
-        resetAt={aiMessageQuota.resetAt}
-        lifetimeExhausted={aiMessageQuota.lifetimeExhausted}
-        lifetimeLimit={aiMessageQuota.lifetimeLimit}
-      />
     </>
   );
 });
 
 export default function DashboardHome() {
-  const { t, i18n } = useTranslation(['dashboard', 'home', 'common', 'chat']);
-  const projectQuotaUpgradePrompt = getUpgradePromptDefinition("project_quota_blocked");
+  const { t } = useTranslation(['dashboard', 'home', 'common', 'chat']);
   const navigate = useNavigate();
   const { user } = useAuth();
   const {
@@ -438,23 +272,9 @@ export default function DashboardHome() {
   }, [userId, isMobile]);
 
   const queryClient = useQueryClient();
-  const { data: templates = null } = useQuery<Record<string, ProjectTemplate> | null>({
-    queryKey: ["project-templates", i18n.language],
-    queryFn: async () => {
-      try {
-        return (await projectApi.getTemplates()) ?? null;
-      } catch (error) {
-        logger.error("Failed to load templates:", error);
-        return null;
-      }
-    },
-    staleTime: TEMPLATES_STALE_TIME_MS,
-  });
-
-  // The landing page type card (or a short-story / screenwriter onboarding answer)
-  // decides which tab a new author starts on.
-  // While the auto-created first work is untouched and of the selected type, 「开始创作」 opens
-  // it (with the idea, if any) rather than leaving it behind as a second, empty work.
+  // Keep the server-created first work's actual type when it is untouched.
+  // Every later blank creation uses the general novel project type without asking the author to
+  // classify an idea before they can write.
   const firstWork = useFirstWork(userId);
   const untouched = untouchedFirstWork(firstWork.data);
   // The server's type for the first work decides, so a click right after initialization (before
@@ -462,10 +282,9 @@ export default function DashboardHome() {
   const untouchedType = untouched
     ? untouched.projectType ?? projects.find((project) => project.id === untouched.projectId)?.project_type ?? null
     : null;
-  const { activeTab, hasChoice, setActiveTab, rememberCreatedType } = useDashboardProjectType(projects, untouchedType);
-  const startInFirstWork = untouched && untouchedType === activeTab ? untouched : null;
+  const activeTab: ProjectType = untouchedType ?? "novel";
+  const startInFirstWork = untouched;
   const [searchQuery, setSearchQuery] = useState("");
-  const [showProjectQuotaUpgradeModal, setShowProjectQuotaUpgradeModal] = useState(false);
   const {
     pendingDeleteProjectId,
     setPendingDeleteProjectId,
@@ -481,36 +300,12 @@ export default function DashboardHome() {
         void queryClient.invalidateQueries({ queryKey: firstWorkQueryKey(userId) });
       }
     },
-    onError: (error) => {
-      if (
-        error instanceof ApiError &&
-        error.errorCode === "ERR_QUOTA_PROJECTS_EXCEEDED" &&
-        projectQuotaUpgradePrompt.surface === "modal"
-      ) {
-        setShowProjectQuotaUpgradeModal(true);
-        return true;
-      }
-    },
   });
-
-  const availableProjectTypes = useMemo(() => {
-    if (!templates) {
-      return PREFERABLE_PROJECT_TYPES;
-    }
-    const available = Object.keys(templates).filter(isPreferableProjectType);
-    return available.length > 0 ? available : PREFERABLE_PROJECT_TYPES;
-  }, [templates]);
 
   const recentProjects = useMemo(
     () => filterAndSortProjects(projects, searchQuery),
     [projects, searchQuery],
   );
-
-  useEffect(() => {
-    if (!availableProjectTypes.includes(activeTab)) {
-      setActiveTab(availableProjectTypes[0] ?? "novel");
-    }
-  }, [activeTab, availableProjectTypes, setActiveTab]);
 
   const handleOpenProject = useCallback((projectId?: string) => {
     if (projectId) navigate(`/project/${projectId}`);
@@ -534,10 +329,6 @@ export default function DashboardHome() {
     }
   }, [queryClient, userId]);
 
-  const handleQuotaProjectsExceeded = useCallback(() => {
-    setShowProjectQuotaUpgradeModal(true);
-  }, []);
-
   return (
     <>
       <section className="dashboard-start" aria-label={t("inspiration.title")}>
@@ -546,25 +337,18 @@ export default function DashboardHome() {
         <DashboardPageHeader
           title={t('hero.greeting', { name: user?.nickname || user?.username || t('hero.defaultName') })}
           subtitle={t('hero.question')}
-          action={<QuotaBadge />}
         />
 
         {/* No stored or picked type on this device: the server chooses from the onboarding persona. */}
-        <FirstWorkEntry key={userId} userId={userId} preferredType={hasChoice ? activeTab : null}
+        <FirstWorkEntry key={userId} userId={userId} preferredType={null}
           ideaGoesHere={Boolean(startInFirstWork)} onCreated={refreshProjects} />
 
         <DashboardInspirationComposer
-          userId={userId}
           isMobile={isMobile}
           projects={projects}
-          templates={templates}
-          availableProjectTypes={availableProjectTypes}
           activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          rememberCreatedType={rememberCreatedType}
           startInFirstWork={startInFirstWork}
           contextCreateProject={contextCreateProject}
-          onQuotaProjectsExceeded={handleQuotaProjectsExceeded}
         />
       </section>
 
@@ -665,19 +449,6 @@ export default function DashboardHome() {
         onConfirm={confirmDelete}
       />
 
-      <UpgradePromptModal
-        open={showProjectQuotaUpgradeModal}
-        onClose={() => setShowProjectQuotaUpgradeModal(false)}
-        promptId="project_quota_blocked"
-        title={t('projects.quotaExceededTitle', {
-          defaultValue: '项目数已达上限',
-        })}
-        description={t('projects.quotaExceededDesc', {
-          defaultValue: '当前套餐的项目数已用完。升级 Pro 可以建更多项目，也可以先删除不再需要的项目。',
-        })}
-        primaryLabel={t('dashboard:billing.ctaUpgradePro', '开通 Pro')}
-        secondaryLabel={t('home:pricingTeaser.viewPricing', '查看套餐权益')}
-      />
     </>
   );
 }

@@ -58,6 +58,7 @@ from .core.events import (
     skill_matched_event,
     thinking_event,
 )
+from .core import llm_providers
 from .core.llm_providers import primary_model_name
 from .core.locale_routing import LLM_PROVIDER_ROUTE_METADATA_KEY, resolve_session_provider_route
 from .core.message_manager import (
@@ -519,85 +520,17 @@ def _collect_saved_write_summary(
     return titles, has_confirmed_write
 
 
-_PROJECT_TYPE_LABELS_ZH = {"novel": "长篇小说", "short": "短篇小说", "screenplay": "短剧剧本"}
-_PROJECT_TYPE_LABELS_EN = {"novel": "Novel", "short": "Short Story", "screenplay": "Short Drama Script"}
-
-
-# 首轮默认交付：按项目类型给一个完整单元，不写死字数。篇幅只是内部参考，不复述给作者。
-# 见 feature/2026-10-31-first-turn-complete-unit.md（取代 10-19 note 里的「约 800 字开头」）。
-_FIRST_DELIVERY_EN = {
-    "novel": (
-        "a complete first chapter into the manuscript, at the chapter length usual for the genre "
-        "(web-serial chapters commonly run 1,500–3,000 words)"
-    ),
-    "short": (
-        "a complete opening section, from the first line through the first turning point, into a single "
-        "manuscript file; at the end of your reply say you can continue to the end of the story in that same file"
-    ),
-    "screenplay": (
-        "the complete episode 1 script into the script, at the episode length usual for this kind of short drama"
-    ),
-}
-_FIRST_DELIVERY_ZH = {
-    "novel": "完整的第一章写进正文，篇幅按这类题材常见的章长（中文网文一般 2000–3000 字）",
-    "short": "从开篇写到第一个转折的完整开篇段落写进同一个正文文件，回复末尾告诉作者可以在这个文件里接着写完全篇",
-    "screenplay": "完整的第 1 集剧本写进剧本，篇幅按这类短剧常见的单集长度",
-}
-
-
 def first_message_hint(project_type: str | None, force_en: bool) -> str:
-    """作者第一条消息的隐藏提示（只进模型输入，不落库、不显示）：先写，再给方向。
-
-    免费版每天 3 条：先问两三个问题的一轮照样计 1 条，作者要到第 2、3 条才看到正文。
-    有创作意图但范围模糊时按最常见的理解交付一个完整单元（长篇第一章、短篇开篇到第一个转折、
-    短剧第 1 集），再给两个可换的方向；作者明确要了别的照做，单独保存项目资料不附送新文稿。
-    """
-    unit_type = project_type if project_type in _FIRST_DELIVERY_ZH else "novel"
+    """Keep only a category-independent first-turn reminder for legacy entry points."""
     if force_en:
-        label = _PROJECT_TYPE_LABELS_EN.get(project_type or "", "project")
-        delivery = _FIRST_DELIVERY_EN[unit_type]
         return (
-            f"This is the author's first message in this \"{label}\". "
-            "If the author clearly asked for something else (only an outline or settings, only a question, "
-            "only a read-through without changes), do exactly that. "
-            "If the author pasted formed material (a synopsis section, an outline, a settings sheet, a character list or a chapter list) without saying what to do with it, "
-            "read it and ask one short question about what they want done with it (for example, write chapter one from it or first organize it into an outline); "
-            "do not write manuscript text this turn. A story idea or one-line premise the author wrote themselves is a creative intent, not material: deliver as below. "
-            "If the sole requested delivery is saving the supplied facts to project memory or another project-information update, "
-            "pass only the project-information fields the author requested to update_project; facts about characters or plot do not authorize new writing. "
-            "Do not issue additional title, summary, style, phase, or task updates unless the author asked for them. "
-            "Do not create an outline, character sheet, setting file, or manuscript for that request. "
-            "If the project already has manuscript text, continue from the author's request instead of starting a new opening. "
-            "If the author expresses a creative-writing intent but has not limited the delivery scope, do not ask questions first; "
-            "deliver in this turn: introduce the protagonist, setting and core "
-            f"conflict in three to five sentences, then write {delivery}. "
-            "That length is only your internal reference: do not quote a word count to the author, "
-            "do not present it as the author's request, and do not cut content to hit a number; "
-            "write the unit through to a complete ending. "
-            "If the author gave a length or scope (including \"no more than N words\" or a total length for a short story), "
-            "follow the author's words. "
-            "If the idea is still vague, write it the most common way; at the end of your reply list two alternative "
-            "directions, one sentence each, so the author can pick one or say what to change."
+            "This is the author's first message in this project. Respond to the current request directly; "
+            "do not infer a format, length, or deliverable from the project's stored category. "
+            "Keep confirmed project facts distinct from ideas raised for discussion."
         )
-    label = _PROJECT_TYPE_LABELS_ZH.get(project_type or "", "作品")
-    delivery = _FIRST_DELIVERY_ZH[unit_type]
     return (
-        f"这是作者在这部「{label}」里发来的第一条消息。"
-        "作者明确要了别的（只要大纲或设定、只问问题、只看稿不改等）时，直接按要求做；"
-        "作者贴来成型的材料（成段的故事简介或梗概、设定集、人物表、章节列表）、没说要用它做什么时，"
-        "先读懂材料，用一句话问作者想怎么用（比如按它写第一章，还是先整理成大纲），本轮不写正文；"
-        "作者自己写的故事点子或一句话梗概是创作意图，不是材料，照下面交付；"
-        "如果唯一交付物是把这次提供的事实记进项目记忆或更新其他项目资料，"
-        "调用 update_project 时只传作者要求的字段，不额外发起改名、摘要、风格、阶段或任务更新；"
-        "资料涉及人物或剧情也不代表作者要求创作，不要创建大纲、人设、设定文件或正文。"
-        "作品里已经有正文时，按作者的要求接着做，不要另起一个开头。"
-        "作者有创作意图但没有限定交付范围时，不要先提问，本轮就交付："
-        "先用三五句话交代主角、背景和核心冲突，"
-        f"再把{delivery}。"
-        "这个篇幅只是你内部的参考：不向作者提具体字数，不说成是作者的要求，也不为凑字数删减内容，把这一部分写完整。"
-        "作者给了字数或范围（包括「不超过N字」、短篇给出全篇字数）时一律按作者原话。"
-        "想法还模糊时，按最常见的理解来写，回复末尾再列两个可以换的方向，每个一句话，"
-        "让作者挑一个或直接说想怎么改。"
+        "这是作者在此作品中的首次消息。直接回应作者本轮意图，不根据作品的存储分类预设格式、篇幅或交付内容。"
+        "将已经确认的作品事实与讨论中的设想分开。"
     )
 
 
@@ -1196,6 +1129,77 @@ class AgentService:
             return self._prepare_loop_turn(sync_session, **kwargs)
 
     async def process_stream(
+        self,
+        project_id: str,
+        user_id: str | None,
+        message: str,
+        session: Session,
+        session_id: str | None = None,
+        selected_text: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        language: str | None = None,
+        selected_skill_ids: list[str] | None = None,
+        ui_action: UIAction | None = None,
+        run_report: dict[str, Any] | None = None,
+        run_outcome: RunOutcome | None = None,
+        account_run_slot: AccountRunSlot | None = None,
+    ) -> AsyncGenerator[str, None]:
+        """Stream one turn using the author's saved model connection when present."""
+        token = None
+        if user_id:
+            try:
+                from models import UserPreference
+                from services.features.model_preference_service import decrypt_api_key
+
+                preference = session.get(UserPreference, user_id)
+                api_key = decrypt_api_key(
+                    preference.model_api_key_ciphertext if preference else None
+                )
+                if (
+                    preference
+                    and api_key
+                    and preference.model_provider
+                    and preference.model_name
+                    and preference.model_base_url
+                ):
+                    token = llm_providers.set_request_provider(
+                        llm_providers.user_model_provider(
+                            provider=preference.model_provider,
+                            model=preference.model_name,
+                            base_url=preference.model_base_url,
+                            api_key=api_key,
+                        )
+                    )
+            except Exception as exc:  # noqa: BLE001 - account settings must fail open to deployment configuration
+                log_with_context(
+                    logger,
+                    30,
+                    "Could not load account model connection; using deployment provider",
+                    user_id=user_id,
+                    error_type=type(exc).__name__,
+                )
+        try:
+            async for event in self._process_stream(
+                project_id=project_id,
+                user_id=user_id,
+                message=message,
+                session=session,
+                session_id=session_id,
+                selected_text=selected_text,
+                metadata=metadata,
+                language=language,
+                selected_skill_ids=selected_skill_ids,
+                ui_action=ui_action,
+                run_report=run_report,
+                run_outcome=run_outcome,
+                account_run_slot=account_run_slot,
+            ):
+                yield event
+        finally:
+            if token is not None:
+                llm_providers.reset_request_provider(token)
+
+    async def _process_stream(
         self,
         project_id: str,
         user_id: str | None,
@@ -1921,22 +1925,22 @@ class AgentService:
                     matched_trigger="selected",
                 ).to_sse()
 
-            first_message_project_type = None
+            is_first_message = False
             if (
                 isinstance(metadata, dict)
                 and metadata.get("entry") in FIRST_MESSAGE_ENTRIES
                 and not any(item.get("role") == "assistant" for item in loop_history.items)
                 and await self._is_first_ai_conversation(session, project_id)
             ):
-                first_message_project_type = await self._lookup_project_type(session, project_id) or ""
+                is_first_message = True
 
             base_user_content = message
             if selected_text:
                 base_user_content += f"\n\n{'Selected text' if force_en else '选中的文本'}:\n{selected_text}"
-            if first_message_project_type is not None:
+            if is_first_message:
                 base_user_content += (
                     f"\n\n{'Context' if force_en else '上下文'}:\n"
-                    + first_message_hint(first_message_project_type, force_en)
+                    + first_message_hint(None, force_en)
                 )
             user_content = (
                 SessionLoader.attach_working_set_to_user_content(base_user_content, loop_turn.text)

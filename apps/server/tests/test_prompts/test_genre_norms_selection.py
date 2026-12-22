@@ -35,24 +35,21 @@ def db_configs(monkeypatch):
 
 
 @pytest.mark.parametrize("project_type", ["novel", "short", "screenplay"])
-def test_each_project_type_gets_its_own_norms_after_db_config(db_configs, project_type):
+def test_project_category_does_not_select_category_specific_instructions(db_configs, project_type):
     rendered = prompts.get_prompt_for_project_type(project_type, "project-1", FOLDER_IDS)
 
-    norms = prompts.get_genre_norms(project_type)
-    assert norms
-    assert norms in rendered
-    assert rendered.index(f"DB {project_type} guidelines") < rendered.index(norms)
-    # Cross-project KV cache invariant: static genre norms appear BEFORE project-specific UUIDs.
-    assert rendered.index(norms) < rendered.index("## 当前项目 ID: project-1")
-    others = [v for k, v in prompts.GENRE_NORMS.items() if k != project_type]
-    assert not any(other in rendered for other in others)
+    assert "作者的 AI 创作伙伴" in rendered
+    assert "作品类型与文件夹名称只是组织资料的信息" in rendered
+    assert not any(norms in rendered for norms in prompts.GENRE_NORMS.values())
+    assert not any(config["role_definition"] in rendered for config in db_configs.values())
+    assert "## 当前项目 ID: project-1" in rendered
 
 
-def test_unlisted_type_keeps_its_db_config_without_borrowing_norms(db_configs):
+def test_unlisted_type_uses_the_same_category_independent_prompt(db_configs):
     db_configs["custom"] = _config("DB custom")
     rendered = prompts.get_prompt_for_project_type("custom", "project-1", FOLDER_IDS)
 
-    assert "DB custom guidelines" in rendered
+    assert "作者的 AI 创作伙伴" in rendered
     assert prompts.get_genre_norms("custom") == ""
     assert not any(norms in rendered for norms in prompts.GENRE_NORMS.values())
 

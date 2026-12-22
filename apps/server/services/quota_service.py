@@ -4,6 +4,7 @@ Quota Service - Manages usage quotas and limits.
 All quota operations use atomic database updates to prevent race conditions.
 """
 import threading
+import os
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -234,9 +235,42 @@ class QuotaService:
         self, plan: SubscriptionPlan | None, key: str, fallback: object = 0
     ) -> object:
         """A plan's feature value, defaulting to that plan's preset (not free's)."""
+        if self._creative_mode_unlimited():
+            if key in {
+                "ai_conversations_per_day",
+                "ai_conversations_lifetime",
+                "max_projects",
+                "custom_skills",
+                "material_uploads",
+                "material_decompositions",
+                "inspiration_copies_monthly",
+                "file_versions_per_file",
+            }:
+                return -1
+            if key == "materials_library_access":
+                return True
         if plan is None:
             return resolve_plan_feature("free", None, key, fallback)
         return resolve_plan_feature(plan.name, plan.features, key, fallback)
+
+    @staticmethod
+    def _creative_mode_unlimited() -> bool:
+        """Production creative features are not gated by a subscription plan.
+
+        Explicit ``false`` keeps legacy plan-gated deployments available during
+        migration. Tests and local development retain their existing fixtures.
+        """
+        raw = os.getenv("CREATIVE_MODE_UNLIMITED")
+        if raw is not None:
+            return raw.strip().lower() in {"1", "true", "yes", "on"}
+        environment = (
+            os.getenv("ENVIRONMENT")
+            or os.getenv("APP_ENV")
+            or os.getenv("RAILWAY_ENVIRONMENT")
+            or os.getenv("RAILWAY_ENVIRONMENT_NAME")
+            or ""
+        ).strip().lower()
+        return environment in {"production", "prod"}
 
     def get_ai_conversation_limit(self, plan: SubscriptionPlan | None) -> int:
         """Daily AI conversation limit (-1 = unlimited) for checks, charges and quota views."""

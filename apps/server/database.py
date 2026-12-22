@@ -293,6 +293,20 @@ async def init_db():
                 text(f"SET LOCAL lock_timeout = '{int(STARTUP_SCHEMA_LOCK_TIMEOUT_MS)}ms'")
             )
             await conn.run_sync(SQLModel.metadata.create_all)
+            # ``create_all`` creates new tables but does not add columns to an
+            # existing user_preference table. Keep this small additive schema
+            # repair here so hosted installs can use the encrypted model
+            # connection immediately even when deployments do not run Alembic.
+            await conn.execute(
+                text(
+                    "ALTER TABLE user_preference "
+                    "ADD COLUMN IF NOT EXISTS model_provider VARCHAR(64), "
+                    "ADD COLUMN IF NOT EXISTS model_base_url VARCHAR(500), "
+                    "ADD COLUMN IF NOT EXISTS model_name VARCHAR(200), "
+                    "ADD COLUMN IF NOT EXISTS model_api_key_ciphertext VARCHAR(8192), "
+                    "ADD COLUMN IF NOT EXISTS model_api_key_hint VARCHAR(16)"
+                )
+            )
 
         all_index_sql = (*COMMON_PERFORMANCE_INDEX_SQL, *POSTGRES_PERFORMANCE_INDEX_SQL)
         if all_index_sql:

@@ -6,7 +6,8 @@
     "subscription": "Assinatura",
     "points": "Pontos",
     "referral": "Indicações",
-    "agent": "Chaves de API"
+    "agent": "Chaves de acesso",
+    "models": "API de modelos"
   },
   "profile": {
     "anonymous": "Anônimo",

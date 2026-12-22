@@ -6,7 +6,8 @@
     "subscription": "Gói đăng ký",
     "points": "Điểm thưởng",
     "referral": "Giới thiệu",
-    "agent": "Khóa API"
+    "agent": "Khóa truy cập",
+    "models": "API mô hình"
   },
   "profile": {
     "anonymous": "Ẩn danh",

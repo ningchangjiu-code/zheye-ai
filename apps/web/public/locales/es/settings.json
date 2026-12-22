@@ -6,7 +6,8 @@
     "subscription": "Suscripción",
     "points": "Puntos",
     "referral": "Referidos",
-    "agent": "Claves de API"
+    "agent": "Claves de acceso",
+    "models": "API de modelos"
   },
   "profile": {
     "anonymous": "Anónimo",

@@ -100,14 +100,17 @@ def get_base_prompt_project_suffix(
     config: dict[str, Any],
     *,
     force_en: bool = False,
+    include_character_detection: bool = True,
 ) -> str:
     """Build the project-specific suffix containing folder UUIDs and project ID."""
     project_header = f"## Current Project ID: {project_id}" if force_en else f"## 当前项目 ID: {project_id}"
-    char_section = (
-        get_default_character_detection(folder_ids, force_en=True)
-        if force_en
-        else config.get("character_detection", get_default_character_detection(folder_ids))
-    )
+    char_section = ""
+    if include_character_detection:
+        char_section = (
+            get_default_character_detection(folder_ids, force_en=True)
+            if force_en
+            else config.get("character_detection", get_default_character_detection(folder_ids))
+        )
     parts = [
         get_folder_reference(folder_ids, force_en=force_en),
         "",

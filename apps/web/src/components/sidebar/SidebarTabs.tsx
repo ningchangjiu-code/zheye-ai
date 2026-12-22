@@ -1,27 +1,25 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { FolderOpen, Zap, BookOpen } from "lucide-react";
+import { FolderOpen } from "lucide-react";
 import { useSidebarStore } from "../../stores/sidebarStore";
 
 const tabs = [
   { id: 'files' as const, icon: FolderOpen },
-  { id: 'skills' as const, icon: Zap },
-  { id: 'materials' as const, icon: BookOpen },
 ];
 
 export const SidebarTabs: React.FC = () => {
   const { t } = useTranslation(['editor']);
   const { activeTab, setActiveTab } = useSidebarStore();
 
-  const effectiveActiveTab = activeTab === 'dashboard' ? 'files' : activeTab;
+  const effectiveActiveTab = 'files' as const;
 
   React.useEffect(() => {
-    if (activeTab === 'dashboard') {
+    if (activeTab !== 'files') {
       setActiveTab('files');
     }
   }, [activeTab, setActiveTab]);
 
-  const handleTabClick = (tabId: 'files' | 'skills' | 'materials') => {
+  const handleTabClick = (tabId: 'files') => {
     setActiveTab(tabId);
   };
 

@@ -7,7 +7,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { BookMarked, Layers3, Loader2, Plus } from "lucide-react";
-import { QuotaBadge } from "../subscription/QuotaBadge";
 import { IconButton } from "../ui/IconButton";
 import { formatChatSessionTitle } from "./chatHistoryHelpers";
 
@@ -72,7 +71,6 @@ export const ChatPanelHeader: React.FC<ChatPanelHeaderProps> = ({
         className={`flex shrink-0 items-center ${isMobile ? "gap-1" : "gap-2"}`}
         data-testid="chat-panel-header-actions"
       >
-        <QuotaBadge compact />
         {onInspectContext && (
           <IconButton
             onClick={onInspectContext}

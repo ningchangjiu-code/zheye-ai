@@ -6,7 +6,8 @@
     "subscription": "订阅",
     "points": "积分",
     "referral": "邀请",
-    "agent": "API 密钥"
+    "agent": "接入密钥",
+    "models": "模型 API"
   },
   "profile": {
     "anonymous": "匿名用户",

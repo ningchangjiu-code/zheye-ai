@@ -311,6 +311,15 @@ def reserve_model_call(
     user_id = user_id or current_user_id()
     _call_started_at.set(started if user_id else None)
     _call_user_id.set(user_id)
+    # Calls made with the author's own provider credentials are billed by that
+    # provider. Keep usage attribution, while skipping this app's cost budget.
+    try:
+        from agent.core.llm_providers import request_provider_is_user_owned
+
+        if request_provider_is_user_owned():
+            return None
+    except ImportError:  # pragma: no cover - only during partial module startup
+        pass
     if not user_id:
         if trial_limit is not None:
             raise _error(UNAVAILABLE_CODE, 503)

@@ -6,7 +6,8 @@
     "subscription": "Subscription",
     "points": "Points",
     "referral": "Referral",
-    "agent": "API Keys"
+    "agent": "Access keys",
+    "models": "Model API"
   },
   "profile": {
     "anonymous": "Anonymous",

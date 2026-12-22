@@ -6,7 +6,8 @@
     "subscription": "サブスクリプション",
     "points": "ポイント",
     "referral": "招待",
-    "agent": "APIキー"
+    "agent": "接続キー",
+    "models": "モデル API"
   },
   "profile": {
     "anonymous": "匿名ユーザー",

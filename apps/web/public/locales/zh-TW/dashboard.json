@@ -204,6 +204,7 @@
   },
   "inspiration": {
     "title": "創作靈感",
+    "freeformPlaceholder": "寫下一點靈感，也可以直接開始寫作",
     "novelPlaceholder": "輸入你的創作靈感，例如：一位穿越到古代的工程師發現自己寫程式碼的能力變成了修仙功法。",
     "shortPlaceholder": "描述你的故事創意，例如：深夜的便利商店裡，一位老人每晚都來買同一款已停產的糖果。",
     "screenplayPlaceholder": "說說你想拍什麼，例如：霸道總裁在相親場合被嫌棄收入太低，決定隱藏身分追求真愛。",

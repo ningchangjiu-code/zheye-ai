@@ -2,9 +2,9 @@ import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } fro
 import { useTranslation } from "react-i18next";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import {
-  Book, FileText, Clapperboard, ArrowRight, Sparkles, Check, Zap,
+  ArrowRight, Sparkles, Check, Zap, Book, FileText,
   Mic, Paperclip, Brain, History, Cloud, Download,
-  Edit3, User, Loader2, FolderOpen
+  Edit3, User, FolderOpen
 } from "../components/icons";
 import { useAuth } from "../contexts/AuthContext";
 import { usePreloadRoute } from "../hooks/usePreloadRoute";
@@ -12,9 +12,6 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { authConfig } from "../config/auth";
 import { buildUpgradeUrl } from "../config/upgradeExperience";
 import { PublicHeader } from "../components/PublicHeader";
-import { AgentApiSection } from "../components/home/AgentApiSection";
-import { setPreferredProjectType } from "../lib/preferredProjectType";
-import type { ProjectType } from "../types";
 
 // Scene definitions for the product preview carousel
 const SCENES = [
@@ -27,9 +24,7 @@ type SceneId = typeof SCENES[number]['id'];
 
 const HOME_CTA_SOURCES = {
   hero: "home_hero",
-  pricingTeaser: "home_pricing_teaser",
   cta: "home_cta",
-  projectTypeCard: "home_project_type_card",
 } as const;
 
 export default function HomePage() {
@@ -42,9 +37,6 @@ export default function HomePage() {
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [sceneProgress, setSceneProgress] = useState(0);
   const [isDemoPaused, setIsDemoPaused] = useState(false);
-  // The sign-up route is lazy and navigation waits for its chunk, so the
-  // clicked card shows an "opening" state instead of looking unresponsive.
-  const [openingProjectType, setOpeningProjectType] = useState<ProjectType | null>(null);
   const sceneTransitionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const demoSectionRef = useRef<HTMLDivElement | null>(null);
   const planIntent = useMemo(() => {
@@ -71,10 +63,6 @@ export default function HomePage() {
     const pathWithPlanIntent = withPlanIntent(path);
     return source ? buildUpgradeUrl(pathWithPlanIntent, source) : pathWithPlanIntent;
   }, [withPlanIntent]);
-  const pricingTeaserLink = useMemo(
-    () => withAttributionSource("/pricing", HOME_CTA_SOURCES.pricingTeaser),
-    [withAttributionSource]
-  );
 
   // 路由预加载 - 在用户鼠标 hover 时预加载 Dashboard
   const preloadDashboard = usePreloadRoute(
@@ -99,8 +87,6 @@ export default function HomePage() {
       navigate(withAttributionSource("/login", source));
     }
   };
-  const handleGetStarted = () => handleGetStartedWithSource(HOME_CTA_SOURCES.projectTypeCard);
-
   const handleGetStartedHover = () => {
     // 根据用户状态预加载相应路由
     if (user) {
@@ -353,93 +339,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Project Types */}
-      <section className="py-16 md:py-20 px-4 md:px-6 bg-[hsl(var(--bg-secondary))] border-y border-[hsl(var(--border-color))]">
-        <div className="max-w-6xl mx-auto">
-          <div className="mb-10 md:mb-12 max-w-2xl">
-            <h2 className="text-2xl md:text-3xl lg:text-[36px] font-medium text-[hsl(var(--text-primary))] mb-3">{t('home:projectTypes.title')}</h2>
-            <p className="text-sm md:text-base text-[hsl(var(--text-secondary))]">{t('home:projectTypes.subtitle')}</p>
-          </div>
-          
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-10 md:gap-y-12">
-            {[
-              {
-                icon: Book,
-                type: 'novel' as ProjectType,
-                popular: true
-              },
-              {
-                icon: FileText,
-                type: 'short' as ProjectType,
-                popular: false
-              },
-              {
-                icon: Clapperboard,
-                type: 'screenplay' as ProjectType,
-                popular: false
-              }
-            ].map((item) => {
-              const projectType = t(`home:projectTypes.${item.type}.name`);
-              const projectDesc = t(`home:projectTypes.${item.type}.description`);
-              const projectFeaturesRaw = t(`home:projectTypes.${item.type}.features`, { returnObjects: true }) as unknown;
-              const projectFeatures = Array.isArray(projectFeaturesRaw)
-                ? (projectFeaturesRaw as unknown[])
-                : [];
-              const isOpening = openingProjectType === item.type;
-              return (
-              <button
-                key={item.type}
-                type="button"
-                data-testid={`home-project-type-card-${item.type}`}
-                aria-busy={isOpening}
-                onClick={() => {
-                  // Remember the type first so the dashboard opens on it after sign-up.
-                  setPreferredProjectType(item.type, user?.id);
-                  setOpeningProjectType(item.type);
-                  handleGetStarted();
-                }}
-                onFocus={handleGetStartedHover}
-                onPointerEnter={handleGetStartedHover}
-                className="group relative flex h-full w-full flex-col text-left border-t border-[hsl(var(--border-color))] pt-5 md:pt-6 hover:border-[hsl(var(--accent-primary)/0.65)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary)/0.6)] focus-visible:ring-offset-2 focus-visible:ring-offset-[hsl(var(--bg-secondary))]"
-              >
-                <div data-card-slot="header" className="mb-4 md:mb-5 flex min-h-8 items-start gap-3">
-                  <item.icon className="w-5 h-5 md:w-6 md:h-6 text-[hsl(var(--accent-primary))]" />
-                  {item.popular && <span className="text-[10px] md:text-[11px] tracking-wide text-[hsl(var(--text-secondary))]">{t('home:demo.popular')}</span>}
-                </div>
-                <h3 className="text-[18px] md:text-[20px] font-medium text-[hsl(var(--text-primary))] mb-1.5 md:mb-2">{projectType}</h3>
-                <p data-card-slot="description" className="text-xs md:text-sm text-[hsl(var(--text-secondary))] mb-4 md:mb-5 leading-relaxed">{projectDesc}</p>
-                <div data-card-slot="features" className="flex flex-wrap content-start gap-x-4 gap-y-1.5">
-                  {projectFeatures.map((f, j) => (
-                    <span key={j} className="text-[10px] md:text-xs text-[hsl(var(--text-secondary))] font-medium">
-                      {String(f)}
-                    </span>
-                  ))}
-                </div>
-
-                {isOpening && (
-                  <p
-                    className="mt-3 text-xs font-medium text-[hsl(var(--accent-primary))]"
-                    role="status"
-                    data-testid="home-project-type-card-opening"
-                  >
-                    {t('home:projectTypes.opening', '正在打开…')}
-                  </p>
-                )}
-
-                {/* Arrow */}
-                <div className={`absolute right-0 top-5 md:top-6 flex items-center justify-center transition-opacity ${isOpening ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
-                  {isOpening ? (
-                    <Loader2 className="w-4 h-4 text-[hsl(var(--accent-primary))] animate-spin" />
-                  ) : (
-                    <ArrowRight className="w-4 h-4 text-[hsl(var(--accent-primary))]" />
-                  )}
-                </div>
-              </button>
-            )})}
-          </div>
-        </div>
-      </section>
-
       {/* Features */}
       <section className="py-12 md:py-20 px-4 md:px-6 bg-[hsl(var(--bg-primary))]">
         <div className="max-w-6xl mx-auto">
@@ -471,69 +370,6 @@ export default function HomePage() {
           </div>
         </div>
       </section>
-
-      {/* Pricing Teaser */}
-      <section className="py-12 md:py-16 px-4 md:px-6 bg-[hsl(var(--bg-secondary))] border-y border-[hsl(var(--border-color))]">
-        <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-8 md:mb-10">
-            <h2 className="text-2xl md:text-3xl font-medium text-[hsl(var(--text-primary))] mb-3">
-              {t('home:pricingTeaser.title', '先免费开始，按需升级')}
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-8 mb-8 max-w-3xl mx-auto">
-            {([
-              {
-                key: 'free',
-                badge: t('home:pricingTeaser.free.badge', '免费'),
-                accentClass: 'text-[hsl(var(--text-primary))]',
-                bgClass: 'bg-[hsl(var(--bg-primary))]',
-              },
-              {
-                key: 'pro',
-                badge: t('home:pricingTeaser.pro.badge', 'Pro'),
-                accentClass: 'text-[hsl(var(--accent-primary))]',
-                bgClass: 'bg-[hsl(var(--accent-primary)/0.08)]',
-              },
-            ] as const).map((plan) => (
-              <div
-                key={plan.key}
-                className={`border-t border-[hsl(var(--border-color))] pt-4 md:pt-5 ${plan.bgClass}`}
-              >
-                <div className={`mb-2 text-sm font-semibold ${plan.accentClass}`}>{plan.badge}</div>
-                <h3 className="text-base md:text-lg font-bold text-[hsl(var(--text-primary))] mb-2">
-                  {t(`home:pricingTeaser.${plan.key}.title`)}
-                </h3>
-                <p className="text-xs md:text-sm text-[hsl(var(--text-secondary))] leading-relaxed">
-                  {t(`home:pricingTeaser.${plan.key}.desc`)}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap justify-center items-center gap-3">
-            <Link
-              to={pricingTeaserLink}
-              className="h-10 px-5 inline-flex items-center rounded-md border border-[hsl(var(--border-color))] text-sm font-medium text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
-            >
-              {t('home:pricingTeaser.viewPricing', '查看套餐权益')}
-            </Link>
-            {!user && (
-              <button
-                onClick={() => handleGetStartedWithSource(HOME_CTA_SOURCES.pricingTeaser)}
-                onMouseEnter={handleGetStartedHover}
-                onFocus={handleGetStartedHover}
-                className="h-10 px-5 inline-flex items-center rounded-md bg-[hsl(var(--accent-primary))] text-sm font-medium text-white hover:bg-[hsl(var(--accent-dark))] transition-colors"
-              >
-                {t('home:pricingTeaser.primaryCta', '免费创建项目')}
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* Agent API Section */}
-      <AgentApiSection />
 
       {/* CTA Section - 只对未登录用户显示 */}
       {!user && (

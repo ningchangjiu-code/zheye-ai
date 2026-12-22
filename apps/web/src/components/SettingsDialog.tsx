@@ -4,14 +4,14 @@
  * This component provides a comprehensive settings dialog with:
  * - **Profile tab**: User information display, avatar, and logout functionality
  * - **General tab**: Language selection (Chinese/English), theme mode (dark/light), accent color picker
- * - **Subscription tab**: Subscription status display and quota information with redeem code support
+ * - **Model API tab**: Author-owned OpenAI-compatible model connection
  *
  * The dialog features:
  * - Responsive layout (horizontal tabs on desktop, vertical on mobile)
  * - Click-outside-to-close functionality
  * - Real-time theme and language switching
  * - Integration with ThemeContext and AuthContext
- * - Support for subscription management via RedeemCodeModal
+ * - Account-owned model connection settings with encrypted server persistence
  * - Uses Modal component for accessibility and consistent styling
  *
  * @module components/SettingsDialog
@@ -19,7 +19,7 @@
 
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { User, Settings, Moon, Sun, LogOut, CreditCard, Key } from 'lucide-react';
+import { User, Settings, Moon, Sun, LogOut, Key, BrainCircuit } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useIsMobile } from '../hooks/useMediaQuery';
@@ -34,12 +34,8 @@ import {
 import Modal from './ui/Modal';
 import { Button } from './ui/Button';
 import { UserAvatar } from './UserMenu';
-import { SubscriptionStatus } from './subscription/SubscriptionStatus';
-import { QuotaBadge } from './subscription/QuotaBadge';
-import { RedeemCodeModal } from './subscription/RedeemCodeModal';
 import { AgentApiKeysPanel } from './settings/AgentApiKeysPanel';
-import { buildUpgradeUrl, getUpgradePromptDefinition } from '../config/upgradeExperience';
-import { trackUpgradeClick } from '../lib/upgradeAnalytics';
+import { ModelApiPanel } from './settings/ModelApiPanel';
 import { isAnalyticsOptedOut, setAnalyticsOptOut } from '../lib/analytics';
 import { getUserDisplayName } from '../lib/userDisplayName';
 
@@ -64,12 +60,12 @@ interface SettingsDialogProps {
  *
  * - `'profile'` - User profile and account settings
  * - `'general'` - General application preferences (language, theme, colors)
- * - `'subscription'` - Subscription status and quota information
+ * - `'models'` - Author-owned model API connection
  * - `'agent'` - Agent API keys
  */
-export type SettingsTab = 'profile' | 'general' | 'subscription' | 'agent';
+export type SettingsTab = 'profile' | 'general' | 'models' | 'agent';
 
-const ALLOWED_SETTINGS_TABS = new Set<SettingsTab>(['profile', 'general', 'subscription', 'agent']);
+const ALLOWED_SETTINGS_TABS = new Set<SettingsTab>(['profile', 'general', 'models', 'agent']);
 
 export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, defaultTab }) => {
   const isMobile = useIsMobile();
@@ -86,9 +82,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose,
   const activeTab = resolveAllowedTab(selectedTab);
   const [analyticsEnabled, setAnalyticsEnabled] = useState(() => !isAnalyticsOptedOut());
   const [wasOpen, setWasOpen] = useState(isOpen);
-  const [showRedeemCodeModal, setShowRedeemCodeModal] = useState(false);
   const currentLanguage: SupportedLocale = normalizeLocale(i18n.resolvedLanguage || i18n.language);
-  const settingsUpgradePrompt = getUpgradePromptDefinition('settings_subscription_upgrade');
 
   const handleLanguageChange = (lang: SupportedLocale) =>
     switchLocale(i18n, currentLanguage, lang);
@@ -116,8 +110,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose,
   const navItems = [
     { id: 'profile' as const, icon: User, label: tSettings('nav.profile') },
     { id: 'general' as const, icon: Settings, label: tSettings('nav.general') },
-    { id: 'subscription' as const, icon: CreditCard, label: tSettings('nav.subscription', '订阅') },
-    { id: 'agent' as const, icon: Key, label: tSettings('nav.agent', 'API 密钥') },
+    { id: 'models' as const, icon: BrainCircuit, label: tSettings('nav.models', '模型 API') },
+    { id: 'agent' as const, icon: Key, label: tSettings('nav.agent', '接入密钥') },
   ];
 
   const { containerRef: navRef, indicatorRef: navIndicatorRef } = useSlidingIndicator<HTMLElement>(
@@ -412,50 +406,16 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose,
               </div>
             )}
 
-            {activeTab === 'subscription' && (
-              <div className="space-y-4">
-                <SubscriptionStatus
-                  onRedeemClick={() => setShowRedeemCodeModal(true)}
-                  onUpgradeClick={() => {
-                    onClose();
-                    trackUpgradeClick(
-                      settingsUpgradePrompt.source,
-                      'direct',
-                      'billing',
-                      'page'
-                    );
-                    window.location.assign(
-                      buildUpgradeUrl(settingsUpgradePrompt.billingPath, settingsUpgradePrompt.source)
-                    );
-                  }}
-                  onRenewClick={() => {
-                    onClose();
-                    window.location.assign('/dashboard/billing');
-                  }}
-                />
-                <div className="mt-4">
-                  <h4 className="text-xs font-medium text-[hsl(var(--text-secondary))] mb-2">
-                    {tSettings('subscription.usage', '今日用量')}
-                  </h4>
-                  <QuotaBadge />
-                </div>
-              </div>
-            )}
-
             {activeTab === 'agent' && (
               <div className="space-y-4">
                 <AgentApiKeysPanel />
               </div>
             )}
+            {activeTab === 'models' && <ModelApiPanel />}
             </div>
           </div>
         </div>
       </Modal>
-      <RedeemCodeModal
-        isOpen={showRedeemCodeModal}
-        onClose={() => setShowRedeemCodeModal(false)}
-        source={settingsUpgradePrompt.source}
-      />
     </>
   );
 };
