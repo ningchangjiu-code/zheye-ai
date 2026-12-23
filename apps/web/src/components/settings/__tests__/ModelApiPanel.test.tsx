@@ -124,4 +124,26 @@ describe("ModelApiPanel", () => {
     expect(screen.getByRole("button", { name: "保存模型连接" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "测试连接并获取模型" })).toBeDisabled();
   });
+
+  it("guards an unsaved key until saving succeeds, including a failed attempt", async () => {
+    const onDraftState = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ModelApiPanel onDraftState={onDraftState} /></QueryClientProvider>);
+    const key = await screen.findByLabelText("API Key");
+    const leaving = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    expect(leaving()).toBe(true);
+    fireEvent.change(key, { target: { value: "sk-new-key" } });
+    expect(onDraftState).toHaveBeenLastCalledWith("dirty");
+    expect(leaving()).toBe(false);
+    apiState.update.mockRejectedValueOnce(new Error("Offline"));
+    const submit = screen.getByRole("button", { name: "保存模型连接" });
+    fireEvent.click(submit);
+    await screen.findByRole("alert");
+    expect(onDraftState).toHaveBeenLastCalledWith("dirty");
+    expect(key).toHaveValue("sk-new-key");
+    fireEvent.click(submit);
+    await screen.findByText("模型连接已保存。");
+    expect(onDraftState).toHaveBeenLastCalledWith("clean");
+    expect(leaving()).toBe(true);
+  });
 });

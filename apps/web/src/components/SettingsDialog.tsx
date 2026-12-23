@@ -32,10 +32,11 @@ import {
   type SupportedLocale,
 } from '../lib/i18n-helpers';
 import Modal from './ui/Modal';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 import { Button } from './ui/Button';
 import { UserAvatar } from './UserMenu';
 import { AgentApiKeysPanel } from './settings/AgentApiKeysPanel';
-import { ModelApiPanel } from './settings/ModelApiPanel';
+import { ModelApiPanel, type ModelDraftState } from './settings/ModelApiPanel';
 import { isAnalyticsOptedOut, setAnalyticsOptOut } from '../lib/analytics';
 import { getUserDisplayName } from '../lib/userDisplayName';
 
@@ -80,6 +81,9 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose,
     isOpen && defaultTab ? resolveAllowedTab(defaultTab) : 'profile',
   );
   const activeTab = resolveAllowedTab(selectedTab);
+  const [modelDraft, setModelDraft] = useState<ModelDraftState>('clean');
+  const [pendingExit, setPendingExit] = useState<SettingsTab | 'close' | null>(null);
+  const english = i18n.language.startsWith('en');
   const [analyticsEnabled, setAnalyticsEnabled] = useState(() => !isAnalyticsOptedOut());
   const [wasOpen, setWasOpen] = useState(isOpen);
   const currentLanguage: SupportedLocale = normalizeLocale(i18n.resolvedLanguage || i18n.language);
@@ -89,10 +93,28 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose,
 
   if (isOpen !== wasOpen) {
     setWasOpen(isOpen);
+    setModelDraft('clean');
+    setPendingExit(null);
     if (isOpen && defaultTab) {
       setActiveTab(resolveAllowedTab(defaultTab));
     }
   }
+
+  const leavePanel = (target: SettingsTab | 'close') => {
+    setPendingExit(null);
+    setModelDraft('clean');
+    if (target === 'close') onClose();
+    else {
+      setActiveTab(target);
+      document.getElementById(`settings-tab-${target}`)?.focus();
+    }
+  };
+
+  const requestExit = (target: SettingsTab | 'close') => {
+    if (target === activeTab || modelDraft === 'saving') return;
+    if (activeTab === 'models' && modelDraft === 'dirty') setPendingExit(target);
+    else leavePanel(target);
+  };
 
   const handleLogout = () => {
     logout();
@@ -134,8 +156,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose,
     if (nextIndex === null) return;
     event.preventDefault();
     const nextTab = navItems[nextIndex];
-    setActiveTab(nextTab.id);
-    document.getElementById(`settings-tab-${nextTab.id}`)?.focus();
+    requestExit(nextTab.id);
   };
 
   return (
@@ -143,7 +164,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose,
       {/* data-testid: modal-overlay - Modal backdrop for modal interaction tests */}
       <Modal
         open={isOpen}
-        onClose={onClose}
+        onClose={() => requestExit('close')}
         title={tSettings('title')}
         size="xl"
         className="h-[min(80vh,760px)]"
@@ -181,7 +202,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose,
                     aria-controls="settings-panel"
                     tabIndex={isActive ? 0 : -1}
                     data-segment-active={isActive ? 'true' : undefined}
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => requestExit(item.id)}
                     onKeyDown={(event) => handleTabKeyDown(event, index)}
                     data-testid={`settings-tab-${item.id}`}
                     className={`relative z-10 flex items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary)/0.6)] ${
@@ -411,11 +432,21 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose,
                 <AgentApiKeysPanel />
               </div>
             )}
-            {activeTab === 'models' && <ModelApiPanel />}
+            {activeTab === 'models' && <ModelApiPanel onDraftState={setModelDraft} />}
             </div>
           </div>
         </div>
       </Modal>
+      <ConfirmDialog
+        open={isOpen && pendingExit !== null}
+        title={english ? 'Discard model changes?' : '放弃模型设置的修改？'}
+        message={english ? 'Leaving will discard unsaved changes, including any key you entered.' : '离开后，刚输入的密钥和其他未保存的修改都会丢失。'}
+        cancelLabel={english ? 'Keep editing' : '继续编辑'}
+        confirmLabel={english ? 'Discard' : '放弃修改'}
+        onClose={() => setPendingExit(null)}
+        onConfirm={() => { if (pendingExit) leavePanel(pendingExit); }}
+        variant="danger"
+      />
     </>
   );
 };

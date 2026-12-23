@@ -12,6 +12,8 @@ An authenticated user can query the model IDs available at an OpenAI-compatible 
 
 模型设置中的服务商名称可选，留空时前端提交接口主机名，超过字段长度时使用 `openai-compatible`。获取列表后展示可切换手动输入的下拉框，保留原有模型 ID 并提示未列出的值。修改地址或密钥会清除旧列表。获取列表和保存连接均不代表已完成推理。
 
+模型草稿只保存在当前面板内存。关闭设置或切换标签时确认是否丢弃未保存的更改，刷新时使用浏览器的离开提醒。保存失败保留输入，保存成功后清空密钥输入框。
+
 ## Alternatives considered
 
 - Keep the existing quotas and mark every account as paid. This preserves the existing entitlement tree, but continues to represent private creative use as a paid plan and leaves plan records in the control path.

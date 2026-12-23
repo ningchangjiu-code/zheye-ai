@@ -36,7 +36,9 @@ function formFromPreferences(value: ModelConnectionPreferences): FormState {
   };
 }
 
-export function ModelApiPanel() {
+export type ModelDraftState = "clean" | "dirty" | "saving";
+
+export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDraftState) => void }) {
   const { i18n } = useTranslation("settings");
   const english = (i18n.resolvedLanguage ?? i18n.language).startsWith("en");
   const queryClient = useQueryClient();
@@ -80,6 +82,17 @@ export function ModelApiPanel() {
   const modelId = form.model.trim();
   const unlisted = hasModels && modelId.length > 0 && !availableModels.includes(modelId);
   const canSave = !needsKey && !!form.baseUrl.trim() && modelId.length > 0 && modelId.length <= 200 && !save.isPending;
+  const dirty = form.clearApiKey || !!form.apiKey || form.provider !== (query.data?.provider ?? "")
+    || form.model !== (query.data?.model ?? "") || form.baseUrl !== (query.data?.base_url ?? "");
+  const draftState = save.isPending ? "saving" : dirty ? "dirty" : "clean";
+
+  React.useEffect(() => {
+    onDraftState?.(draftState);
+    if (draftState === "clean") return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [draftState, onDraftState]);
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     if (key === "baseUrl" || key === "apiKey" || key === "clearApiKey") checkConnection.reset();
