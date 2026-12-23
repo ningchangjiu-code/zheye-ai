@@ -62,6 +62,7 @@ class SSEStreamPump:
         self._on_item = on_item
         self._on_deadline = on_deadline
         self._cancel_requested = False
+        self._producer_started = False
         self._stop_event = asyncio.Event()
         self._heartbeat_interval_s = max(0.01, float(heartbeat_interval_s))
         self._deadline_s = deadline_s if deadline_s and deadline_s > 0 else None
@@ -72,6 +73,7 @@ class SSEStreamPump:
         self._task: asyncio.Task[None] | None = None
 
     async def _produce(self) -> None:
+        self._producer_started = True
         try:
             try:
                 async for item in self._source:
@@ -106,8 +108,12 @@ class SSEStreamPump:
             self.deadline_moved_up = True
 
     def request_stop(self) -> None:
-        """作者要求停止：消费端尽快取消后台 task 并抛出 StreamStoppedByUser。"""
+        """Stop the upstream immediately, including when a slow reader stalls SSE delivery."""
         self._stop_event.set()
+        # Cancelling a task before its first step would skip the primed source's
+        # finally block and leak its session lease. The consumer owns that case.
+        if self._producer_started:
+            self.cancel()
 
     @property
     def stop_requested(self) -> bool:

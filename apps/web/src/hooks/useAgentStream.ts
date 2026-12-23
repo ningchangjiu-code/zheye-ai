@@ -9,9 +9,8 @@
  * A dropped connection no longer ends the round on the server. So:
  * - an unexpected drop switches to background mode (`backgroundRun`): the round stays
  *   open and the read-only run status is polled until the server reports it over;
- * - every deliberate in-app departure (stop, reset, project switch, unmount, a new
- *   stream) sends an explicit stop for a round still in flight. Closing or reloading
- *   the tab sends nothing, and the round runs to completion.
+ * - conversation workspaces detach their view on navigation. Explicit stop, reset or
+ *   logout direct a stop at the running turn. Legacy consumers still stop on unmount.
  * The generation request itself is never re-sent.
  *
  * @module hooks/useAgentStream
@@ -19,13 +18,13 @@
 
 import { useState, useCallback, useEffect, useRef, useContext } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
+import { followThread, liveThread, markStopping } from "../lib/threadStream";
 import { modelMetadata, usageKey } from "../lib/modelSelection";
 import {
   fetchAgentRunStatus,
   generateClientRunToken,
   sendSteeringRequest,
   stopAgentRunReliably,
-  streamAgentRequest,
 } from "../lib/agentApi";
 import { trackBackgroundRunEntered } from "../lib/agentStreamTelemetry";
 import { AUTH_BEFORE_LOGOUT_EVENT } from "../lib/apiClient";
@@ -99,6 +98,7 @@ export function useAgentStream(
   projectId: string,
   options: UseAgentStreamOptions = {},
 ): UseAgentStreamReturn {
+  const { threadScope } = options;
   const queryClient = useContext(QueryClientContext);
   const [state, setState] = useState<AgentStreamState>(initialState);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -388,12 +388,12 @@ export function useAgentStream(
     return () => window.removeEventListener(AUTH_BEFORE_LOGOUT_EVENT, stopRunOnDeparture);
   }, [stopRunOnDeparture]);
 
-  // Cleanup on unmount: stop a round still in flight, abort the SSE stream and invalidate
+  // Thread transports outlive the panel. Release this subscriber and invalidate
   // the epoch so no late callbacks fire, and clear pending timers.
   useEffect(() => {
     return () => {
       streamEpochRef.current += 1;
-      stopRunOnDeparture();
+      if (!threadScope) stopRunOnDeparture();
       leaveBackgroundMode();
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
@@ -406,7 +406,7 @@ export function useAgentStream(
       }
       clearFlushTimer();
     };
-  }, [clearFlushTimer, leaveBackgroundMode, settleStreamClosed, stopRunOnDeparture]);
+  }, [clearFlushTimer, leaveBackgroundMode, settleStreamClosed, stopRunOnDeparture, threadScope]);
 
   const clearError = useCallback(() => {
     setState((prev) =>
@@ -563,6 +563,7 @@ export function useAgentStream(
       cancel();
       return;
     }
+    markStopping(clientRunToken);
     stopRequestedRef.current = true;
     setStopRequested(true);
     const epoch = streamEpochRef.current;
@@ -640,7 +641,7 @@ export function useAgentStream(
    * Start a streaming request.
    */
   const startStream = useCallback(
-    (request: Omit<AgentRequest, "project_id">) => {
+    (request: Omit<AgentRequest, "project_id">, resumeToken?: string) => {
       const streamProjectId = projectId;
       const streamEpoch = ++streamEpochRef.current;
       currentProjectIdRef.current = streamProjectId;
@@ -654,7 +655,7 @@ export function useAgentStream(
       settleStreamClosed();
       const closed = createClosedHandle();
       streamClosedRef.current = closed;
-      const clientRunToken = generateClientRunToken();
+      const clientRunToken = resumeToken ?? generateClientRunToken();
       runIdRef.current = null;
       runTokenRef.current = clientRunToken;
       detachAnnouncedRef.current = false;
@@ -686,14 +687,19 @@ export function useAgentStream(
         streamEpoch !== streamEpochRef.current
         || currentProjectIdRef.current !== streamProjectId;
 
-      abortControllerRef.current = streamAgentRequest(
+      if (resumeToken && threadScope && liveThread(threadScope)?.stopRequested) {
+        stopRequestedRef.current = true;
+        setStopRequested(true);
+      }
+      abortControllerRef.current = followThread(
+        threadScope,
         {
           project_id: streamProjectId,
           message: request.message,
           session_id: request.session_id ?? sessionIdRef.current ?? undefined,
           selected_text: request.selected_text,
           ui_action: request.ui_action,
-          metadata: modelMetadata(queryClient, request.metadata),
+          metadata: modelMetadata(queryClient, request.metadata, request.session_id),
           selected_skill_ids: request.selected_skill_ids,
         },
         buildAgentStreamCallbacks({
@@ -766,12 +772,14 @@ export function useAgentStream(
             onQuotaRefunded,
           },
         }),
-        { clientRunToken },
+        clientRunToken,
+        !!resumeToken,
       );
       return clientRunToken;
     },
     [
       projectId,
+      threadScope,
       queryClient,
       enterBackgroundMode,
       leaveBackgroundMode,

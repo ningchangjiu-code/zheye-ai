@@ -347,7 +347,8 @@ class MessageManager:
                 )
                 return None
 
-            chat_session = session.get(ChatSession, session_id)
+            # Resolve first-turn titles under the same row lock as explicit renames.
+            chat_session = session.get(ChatSession, session_id, with_for_update=True, populate_existing=True)
             if chat_session is None:
                 raise ValueError(f"Chat session not found: {session_id}")
             if (
@@ -463,6 +464,10 @@ class MessageManager:
 
             # 按实际写入的行数递增。写死 +2 与真实行数脱钩：steering 被跳过、
             # assistant 为空时 message_count 会越记越多，分页与"最近 N 条"全错。
+            if chat_session.auto_title and user_message.strip():
+                title = " ".join(user_message.split())
+                chat_session.title = title[:39] + "…" if len(title) > 40 else title
+                chat_session.auto_title = False
             chat_session.message_count += rows_added
             chat_session.updated_at = utcnow()
             # IDs and created_at are generated on construction; reading the expired row after

@@ -17,7 +17,7 @@ from agent.runtime.guards.events import (
 from agent.runtime.guards.repeat_edit_guard import RepeatEditGuard
 from agent.runtime.guards.repeat_read_guard import RepeatReadGuard
 from agent.runtime.guards.tool_failure_breaker import ToolFailureBreaker
-from agent.tools.registry import TOOL_FUNCTIONS, get_exposed_tools
+from agent.tools.registry import DISCUSSION_TOOLS, TOOL_FUNCTIONS, get_exposed_tools
 from agent.tools.tool_context import AgentRequestContext
 from utils.logger import get_logger, log_with_context
 
@@ -516,6 +516,10 @@ class ToolExecutor:
                 for schema in get_exposed_tools()
                 if (name := str(schema.get("name") or "").strip())
             )
+        if request_context is not None and request_context.project_read_only:
+            self._allowed_tool_names &= DISCUSSION_TOOLS
+        if request_context is not None and not request_context.allow_project_memory_write:
+            self._allowed_tool_names -= {"update_project"}
 
     @property
     def allowed_tool_names(self) -> frozenset[str]:

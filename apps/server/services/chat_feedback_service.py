@@ -96,7 +96,7 @@ class ChatFeedbackService:
             )
 
         chat_session = session.get(ChatSession, message.session_id)
-        if not chat_session:
+        if not chat_session or chat_session.deleted:
             raise APIException(
                 error_code=ErrorCode.CHAT_SESSION_NOT_FOUND,
                 status_code=404,
@@ -104,6 +104,8 @@ class ChatFeedbackService:
 
         # Permission check: user must own the project tied to this message.
         verify_project_access_sync(chat_session.project_id, session, current_user)
+        if chat_session.user_id != current_user.id and not current_user.is_superuser:
+            raise APIException(error_code=ErrorCode.NOT_AUTHORIZED, status_code=403)
 
         metadata = _load_message_metadata(message.message_metadata)
         current_feedback = metadata.get("feedback")

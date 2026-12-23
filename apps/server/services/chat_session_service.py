@@ -5,7 +5,7 @@ from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import text
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from core.error_codes import ErrorCode
 from core.error_handler import APIException
@@ -42,9 +42,25 @@ def replay_references(
     return result
 
 
-def owned_conversation(session: Session, project_id: str, user_id: str, session_id: str) -> ChatSession:
-    source = session.get(ChatSession, session_id)
-    if source is None or source.project_id != project_id or source.user_id != user_id:
+def owned_conversation(
+    session: Session, project_id: str, user_id: str, session_id: str, *,
+    include_deleted: bool = False, for_update: bool = False,
+) -> ChatSession:
+    source = session.get(ChatSession, session_id, with_for_update=for_update, populate_existing=for_update)
+    if (
+        source is None or source.project_id != project_id or source.user_id != user_id
+        or (source.deleted and not include_deleted)
+    ):
+        raise APIException(error_code=ErrorCode.CHAT_SESSION_NOT_FOUND, status_code=404)
+    return source
+
+
+def generation_target(session: Session, project_id: str, user_id: str, session_id: str) -> ChatSession | None:
+    """Allow a new legacy runtime ID but never redirect a named request to another thread."""
+    source = session.get(ChatSession, session_id, populate_existing=True)
+    if source is None:
+        return None
+    if source.project_id != project_id or source.user_id != user_id or source.deleted or source.archived:
         raise APIException(error_code=ErrorCode.CHAT_SESSION_NOT_FOUND, status_code=404)
     return source
 
@@ -55,7 +71,6 @@ def branch_conversation(
     """Fork the visible dialogue in one transaction. Tool receipts and undo belong to the original."""
     from agent.loop.history import _iter_session_messages_desc, row_metadata
 
-    lock_active_chat_session(session, user_id=source.user_id, project_id=source.project_id)
     history = _iter_session_messages_desc(session, chat_session_id=source.id)
     anchor = next((row for row in history if row.id == message_id), None)
     if anchor is None:
@@ -75,7 +90,10 @@ def branch_conversation(
     if active:
         active.is_active = False
         session.flush()
-    branch = ChatSession(project_id=source.project_id, user_id=source.user_id, title=title)
+    branch = ChatSession(
+        project_id=source.project_id, user_id=source.user_id, title=title,
+        kind="branch", parent_session_id=source.id, fork_message_id=message_id,
+    )
     session.add(branch)
     session.flush()
     later = branch.created_at
@@ -117,7 +135,8 @@ def latest_active_chat_session(
 ) -> ChatSession | None:
     """Select the active chat; the partial unique index enforces one per owner."""
     stmt = select(ChatSession).where(
-        ChatSession.project_id == project_id, ChatSession.is_active
+        ChatSession.project_id == project_id, ChatSession.is_active,
+        col(ChatSession.deleted).is_(False), col(ChatSession.archived).is_(False),
     )
     if user_id:
         stmt = stmt.where(ChatSession.user_id == user_id)

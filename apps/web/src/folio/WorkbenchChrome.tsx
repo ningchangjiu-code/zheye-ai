@@ -14,8 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { LazyMarkdown } from "../components/LazyMarkdown";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../contexts/AuthContext";
 import { useTheme } from "../contexts/ThemeContext";
@@ -172,11 +171,7 @@ const flattenTree = (nodes: FileTreeNode[]): FileTreeNode[] => nodes.flatMap((no
 
 const ReaderProse = React.memo(function ReaderProse({ content }: { content: string }) {
   return (
-    <div className="fy-reader-prose">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({ alt }) => alt || null }}>
-        {content}
-      </ReactMarkdown>
-    </div>
+    <LazyMarkdown className="fy-reader-prose" skipHtml>{content}</LazyMarkdown>
   );
 });
 

@@ -21,6 +21,12 @@ const firstWorkState = (status = 'ineligible') => ({
   opened_at: null, first_manual_write_at: null, first_ai_requested_at: null,
 })
 
+vi.mock('../../lib/agentApi', () => ({
+  fetchAgentRunStatus: async () => ({ state: 'idle', run: null, runs: [] }),
+}))
+vi.mock('../../lib/chatApi', () => ({
+  recentConversations: async () => ({ sessions: [], has_more: false }),
+}))
 vi.mock('../../lib/firstWorkApi', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../lib/firstWorkApi')>(),
   firstWorkApi: mockFirstWork,

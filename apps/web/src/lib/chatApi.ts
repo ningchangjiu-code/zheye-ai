@@ -13,7 +13,6 @@
  */
 
 import { api } from "./apiClient";
-import { getLocale, type SupportedLocale } from "./i18n-helpers";
 import {
   clearThinkingBlockCache,
   getCachedMessageThinkingBlocks,
@@ -25,18 +24,6 @@ export {
   clearThinkingBlockCache,
   getCachedMessageThinkingBlocks,
   type ChatMessageThinkingBlock,
-};
-
-const DEFAULT_NEW_CHAT_TITLES: Record<SupportedLocale, string> = {
-  zh: "新对话",
-  "zh-TW": "新對話",
-  en: "New Chat",
-  id: "Obrolan Baru",
-  pt: "Nova conversa",
-  es: "Nuevo Chat",
-  ja: "新しいチャット",
-  ko: "새 대화",
-  vi: "Cuộc trò chuyện mới",
 };
 
 /**
@@ -109,6 +96,12 @@ export interface ChatSession {
   title: string;
   /** Whether this is the currently active session for the project */
   is_active: boolean;
+  kind?: "normal" | "branch" | "temporary";
+  pinned?: boolean;
+  archived?: boolean;
+  deleted?: boolean;
+  parent_session_id?: string | null;
+  fork_message_id?: string | null;
   /** Total number of messages in this session */
   message_count: number;
   /** UTC timestamp when the session was created */
@@ -212,8 +205,10 @@ export async function getChatSessions(
   offset = 0,
   signal?: AbortSignal,
   search?: string,
+  view?: "active" | "archived" | "deleted" | "all",
 ): Promise<ChatSessionListResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (view) params.set("view", view);
   if (search?.trim()) params.set("q", search.trim());
   return api.get<ChatSessionListResponse>(
     `/api/v1/chat/session/${projectId}/list?${params}`,
@@ -223,6 +218,20 @@ export async function getChatSessions(
 
 function historyEndpoint(projectId: string, sessionId: string) {
   return `/api/v1/chat/session/${encodeURIComponent(projectId)}/history/${encodeURIComponent(sessionId)}`;
+}
+
+export function getConversation(projectId: string, id?: string) {
+  return api.get<ChatSession>(id ? historyEndpoint(projectId, id) : `/api/v1/chat/session/${encodeURIComponent(projectId)}`);
+}
+
+export function updateConversation(projectId: string, id: string, patch: {
+  pinned?: boolean; archived?: boolean; deleted?: boolean; kind?: "normal";
+}) {
+  return api.patch<ChatSession>(historyEndpoint(projectId, id), patch);
+}
+
+export function recentConversations() {
+  return api.get<ChatSessionListResponse>("/api/v1/chat/recent?limit=12");
 }
 
 export function renameConversation(projectId: string, sessionId: string, title: string) {
@@ -286,12 +295,15 @@ export async function fetchMessageThinkingBlocks(
 export async function createNewSession(
   projectId: string,
   title?: string,
+  discussion?: { parent?: string | null },
 ): Promise<ChatSession> {
-  const locale = getLocale();
-  const defaultTitle = DEFAULT_NEW_CHAT_TITLES[locale] ?? DEFAULT_NEW_CHAT_TITLES.en;
-  const finalTitle = title || defaultTitle;
-  const params = new URLSearchParams({ title: finalTitle });
-  return api.post<ChatSession>(`/api/v1/chat/session/${projectId}/new?${params}`);
+  const params = new URLSearchParams();
+  if (title) params.set("title", title);
+  if (discussion) {
+    params.set("temporary", "true");
+    if (discussion.parent) params.set("parent_session_id", discussion.parent);
+  }
+  return api.post<ChatSession>(`/api/v1/chat/session/${projectId}/new${params.size ? "?" + params : ""}`);
 }
 
 /**

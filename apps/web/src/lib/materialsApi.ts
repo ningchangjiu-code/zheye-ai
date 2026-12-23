@@ -12,7 +12,8 @@
  * - Importing materials as project files
  */
 
-import { api, authenticatedFetch, readApiError } from "./apiClient";
+import { api, authenticatedFetch, readApiError, resolveOwnedAuthSession } from "./apiClient";
+import { prepareUpload, RESUMABLE_THRESHOLD, type UploadProgress } from "./resumableUpload";
 import { parseContentDispositionFilename } from "./contentDisposition";
 import { downloadBlob } from "./downloadBlob";
 import { getLocale, type SupportedLocale } from "./i18n-helpers";
@@ -65,7 +66,7 @@ export interface MaterialNovel {
   /** File size in bytes */
   file_size?: number | null;
   /** Processing status of the decomposition task */
-  status: 'pending' | 'processing' | 'completed' | 'completed_with_errors' | 'failed' | null;
+  status: 'indexed' | 'pending' | 'processing' | 'completed' | 'completed_with_errors' | 'failed' | null;
   /** Error message if status is 'failed' */
   error_message?: string | null;
   /** Total number of chapters detected */
@@ -103,6 +104,7 @@ export interface MaterialNovel {
 }
 
 export interface MaterialSourceMeta {
+  has_indexed_source?: boolean;
   original_filename?: string | null;
   file_size?: number | null;
   char_count?: number | null;
@@ -568,9 +570,25 @@ export const materialsApi = {
    * @returns Promise resolving to upload response with novel_id
    * @throws ApiError if upload fails or file format is unsupported
    */
-  upload: async (file: globalThis.File, title?: string): Promise<MaterialUploadResponse> => {
-    const formData = new FormData();
-    formData.append("file", file);
+  upload: async (
+    file: globalThis.File,
+    title?: string,
+    onProgress?: (progress: UploadProgress) => void,
+    signal?: AbortSignal,
+  ): Promise<MaterialUploadResponse> => {
+    let formData: FormData;
+    if (file.size >= RESUMABLE_THRESHOLD) {
+      const access = localStorage.getItem("access_token");
+      const refresh = localStorage.getItem("refresh_token");
+      formData = await prepareUpload(file, "materials", onProgress, signal);
+      signal?.throwIfAborted();
+      if (!resolveOwnedAuthSession(access, refresh)) {
+        throw new Error("账号已更换，请重新选择文件。");
+      }
+    } else {
+      formData = new FormData();
+      formData.append("file", file);
+    }
 
     const query = new URLSearchParams();
     if (title) {
@@ -578,6 +596,8 @@ export const materialsApi = {
     }
     const uploadEndpoint = `/api/v1/materials/upload${query.toString() ? `?${query.toString()}` : ""}`;
 
+    // Once submitted, this request can consume a trial or launch a paid job.
+    // Only the earlier part transfer can be paused and retried automatically.
     const response = await authenticatedFetch(
       uploadEndpoint,
       {
@@ -592,6 +612,13 @@ export const materialsApi = {
     }
 
     return response.json();
+  },
+
+  downloadOriginal: async (novelId: string, title: string) => {
+    const response = await authenticatedFetch(`/api/v1/materials/${encodeURIComponent(novelId)}/original`);
+    if (!response.ok) throw await readApiError(response);
+    const filename = parseContentDispositionFilename(response.headers.get("Content-Disposition")) ?? `${title}.txt`;
+    downloadBlob(await response.blob(), filename);
   },
 
   /**

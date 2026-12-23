@@ -2,15 +2,20 @@ import { useId, type ChangeEvent, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Upload } from "../icons";
 import type { MaterialTrialSelection } from "../../lib/materialUploadValidation";
+import type { UploadProgress } from "../../lib/resumableUpload";
+import { UploadProgressBar } from "../UploadProgressBar";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 import { MaterialTrialSelectionNote } from "./MaterialTrialNotes";
 
 export interface MaterialUploadModalProps {
   open: boolean;
+  chapterOnly?: boolean;
   file: File | null;
   title: string;
   uploading: boolean;
+  progress: UploadProgress | null;
+  onPause: () => void;
   error: string | null;
   trialAvailable: boolean;
   trialMaxChapters?: number;
@@ -26,9 +31,12 @@ export interface MaterialUploadModalProps {
 
 export function MaterialUploadModal({
   open,
+  chapterOnly,
   file,
   title,
   uploading,
+  progress,
+  onPause,
   error,
   trialAvailable,
   trialMaxChapters,
@@ -45,6 +53,8 @@ export function MaterialUploadModal({
   const fileSelectButtonId = useId();
   const titleInputId = useId();
   const uploadFormId = useId();
+  const canPause = uploading && progress !== null && progress.phase !== "processing";
+  const canResume = !uploading && progress !== null;
 
   return (
     <Modal
@@ -61,11 +71,11 @@ export function MaterialUploadModal({
             type="button"
             variant="ghost"
             size="touch"
-            onClick={onClose}
-            disabled={uploading}
+            onClick={canPause ? onPause : onClose}
+            disabled={uploading && !canPause}
             className="flex-1"
           >
-            {t("common:cancel")}
+            {canPause ? t("materials:uploadModal.pause", { defaultValue: "暂停上传" }) : t("common:cancel")}
           </Button>
           <Button
             type="submit"
@@ -78,7 +88,11 @@ export function MaterialUploadModal({
             leftIcon={<Upload className="w-4 h-4" />}
             className="flex-1"
           >
-            {t("materials:uploadModal.upload")}
+            {canResume
+              ? t("materials:uploadModal.resume", { defaultValue: "继续上传" })
+              : chapterOnly
+                ? t("materials:chapterOnly.upload", { defaultValue: "上传并分章" })
+                : t("materials:uploadModal.upload")}
           </Button>
         </>
       }
@@ -110,6 +124,7 @@ export function MaterialUploadModal({
           <input
             ref={fileInputRef}
             type="file"
+            disabled={uploading}
             accept=".txt"
             onChange={onFileChange}
             className="hidden"
@@ -117,6 +132,7 @@ export function MaterialUploadModal({
           {/* Custom file select button */}
           <button
             id={fileSelectButtonId}
+            disabled={uploading}
             type="button"
             onClick={onSelectFile}
             className="w-full text-left flex items-center gap-3 p-3 border border-dashed border-[hsl(var(--border-color))] rounded-xl cursor-pointer hover:border-[hsl(var(--accent-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary)/0.5)]"
@@ -146,12 +162,23 @@ export function MaterialUploadModal({
                           chapters: trialMaxChapters,
                           characters: trialCharacterLimit,
                         })
-                      : t("materials:uploadModal.supportedFormats")}
+                      : chapterOnly
+                        ? t("materials:chapterOnly.formats")
+                        : t("materials:uploadModal.supportedFormats")}
                   </p>
                 </>
               )}
             </div>
           </button>
+          {uploading && <UploadProgressBar progress={progress} />}
+          {canResume && !error && (
+            <p className="mt-2 text-xs text-[hsl(var(--text-secondary))]" role="status">
+              {t("materials:uploadModal.paused", {
+                defaultValue: "已暂停 · {{percent}}%。24 小时内重新选择同一文件可续传。",
+                percent: Math.floor(progress.loaded * 100 / progress.total),
+              })}
+            </p>
+          )}
           {file && trialAvailable && trialSelection && (
             <MaterialTrialSelectionNote selection={trialSelection} />
           )}
@@ -165,6 +192,7 @@ export function MaterialUploadModal({
           <input
             id={titleInputId}
             type="text"
+            disabled={uploading}
             value={title}
             onChange={(e) => onTitleChange(e.target.value)}
             className="input"

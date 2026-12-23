@@ -14,6 +14,18 @@ interface DraftStore {
 /** LocalStorage key for persisting chat drafts */
 const DRAFT_STORAGE_KEY = 'zenstory_chat_drafts';
 
+/** Claim a draft saved by the old one-chat-per-book client just once. */
+export function migrateBookDraft(project: string, scope: string) {
+  try {
+    const drafts: DraftStore = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) ?? '{}');
+    if (drafts[project]?.default && !drafts[scope]) {
+      drafts[scope] = { default: drafts[project].default };
+      delete drafts[project].default;
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(drafts));
+    }
+  } catch { /* Previous data stays recoverable. */ }
+}
+
 /**
  * Load draft content from localStorage for a given project.
  *

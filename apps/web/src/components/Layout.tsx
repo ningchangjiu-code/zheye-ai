@@ -34,6 +34,7 @@ import {
   useMobileLayout,
 } from "../contexts/MobileLayoutContext";
 import { useFileSearchContext } from "../contexts/FileSearchContext";
+import { bookKey, useWorkspaces } from "../stores/threads";
 import { useProject } from "../contexts/ProjectContext";
 import { hasPendingInspiration, takeChatOnOpen } from "../lib/pendingInspiration";
 import { useAuth } from "../contexts/AuthContext";
@@ -203,6 +204,7 @@ const WorkbenchLayoutContent: React.FC<
   },[isMobile, reveal, setActivePanel]);
   const { currentProjectId } = useProject();
   const { user } = useAuth();
+  const expanded = useWorkspaces(all => all[bookKey(user?.id, currentProjectId)]?.full);
   const { theme, setTheme, accentColor } = useTheme();
   const { saveScrollPosition, restoreScrollPosition } = useScrollMemory(currentProjectId || "default");
   const [isMobileKeyboardOpen, setIsMobileKeyboardOpen] = useState(false);
@@ -399,7 +401,7 @@ const WorkbenchLayoutContent: React.FC<
     : "flex-1 overflow-hidden min-h-0";
 
   return (
-    <div className={containerClassName+" fy-app"} data-reading-theme={readingTheme} data-custom-accent={accentColor && accentColor !== "#316955"} data-files={folio.files?"off":"on"} data-chat={folio.chat?"off":"on"} data-focus={folio.focus} data-testid="app-layout">
+    <div className={containerClassName+" fy-app"} data-conversation={expanded && !isMobile ? "full" : "side"} data-reading-theme={readingTheme} data-custom-accent={accentColor && accentColor !== "#316955"} data-files={folio.files?"off":"on"} data-chat={folio.chat?"off":"on"} data-focus={folio.focus} data-testid="app-layout">
       <Header folio={folio} readingTheme={readingTheme} onCycleTheme={cycleReadingTheme} />
       <WorkbenchDocumentTabs />
 

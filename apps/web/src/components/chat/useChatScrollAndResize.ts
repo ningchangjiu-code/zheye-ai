@@ -75,7 +75,7 @@ export function useChatScrollAndResize({
       }
       autoScrollFrameRef.current = requestAnimationFrame(() => {
         autoScrollFrameRef.current = null;
-        messageListRef.current?.scrollToBottom(false);
+        if (shouldAutoScrollRef.current) messageListRef.current?.scrollToBottom(false);
       });
       return;
     }
@@ -95,8 +95,20 @@ export function useChatScrollAndResize({
     const scrollEl = messagesScrollContainerRef.current;
     if (!scrollEl) return;
 
+    let previous = scrollEl.scrollTop;
+    const pauseFollow = () => {
+      shouldAutoScrollRef.current = false;
+      followLoadedHistoryUntilRef.current = 0;
+      if (autoScrollFrameRef.current !== null) cancelAnimationFrame(autoScrollFrameRef.current);
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) pauseFollow();
+    };
     const handleScroll = () => {
-      const nearBottom = isNearBottom(scrollEl);
+      if (!scrollEl.clientHeight) return;
+      if (scrollEl.scrollTop < previous) pauseFollow();
+      previous = scrollEl.scrollTop;
+      const nearBottom = isNearBottom(scrollEl, shouldAutoScrollRef.current ? 48 : 2);
       shouldAutoScrollRef.current = nearBottom;
       if (nearBottom) {
         setShowJumpToLatest(false);
@@ -108,9 +120,11 @@ export function useChatScrollAndResize({
       }
     };
 
+    scrollEl.addEventListener("wheel", onWheel, { passive: true });
     scrollEl.addEventListener("scroll", handleScroll, { passive: true });
     handleScroll();
     return () => {
+      scrollEl.removeEventListener("wheel", onWheel);
       scrollEl.removeEventListener("scroll", handleScroll);
     };
   }, [currentProjectId, messagesRef]);
@@ -133,8 +147,8 @@ export function useChatScrollAndResize({
     const observer = new ResizeObserver((entries) => {
       if (!shouldAutoScrollRef.current) return;
       const listResized = entries.some((entry) => entry.target === scrollEl);
-      if (listResized || performance.now() < followLoadedHistoryUntilRef.current) {
-        messageListRef.current?.scrollToBottom(false);
+      if (listResized || isStreaming || performance.now() < followLoadedHistoryUntilRef.current) {
+        if (shouldAutoScrollRef.current) messageListRef.current?.scrollToBottom(false);
       }
     });
     observer.observe(contentEl);
@@ -149,7 +163,7 @@ export function useChatScrollAndResize({
         scrollEl.removeEventListener(type, stopFollowing);
       }
     };
-  }, [currentProjectId]);
+  }, [currentProjectId, isStreaming]);
 
   const handleJumpToLatest = useCallback(() => {
     shouldAutoScrollRef.current = true;
@@ -165,7 +179,7 @@ export function useChatScrollAndResize({
     }
     autoScrollFrameRef.current = requestAnimationFrame(() => {
       autoScrollFrameRef.current = null;
-      messageListRef.current?.scrollToBottom(false);
+      if (shouldAutoScrollRef.current) messageListRef.current?.scrollToBottom(false);
     });
   }, []);
 

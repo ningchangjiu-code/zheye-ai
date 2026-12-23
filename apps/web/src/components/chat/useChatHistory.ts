@@ -101,9 +101,10 @@ export function useChatHistory({
       if (currentProjectIdRef.current !== projectId) return;
 
       try {
-        const recentMessages = options?.assistantMessageId
-          ? await getRecentMessages(projectId, 50, undefined, options.assistantMessageId)
-          : await getRecentMessages(projectId, 50);
+        const recentMessages = await getRecentMessages(projectId, 50, {
+          sessionId: options?.expectedSessionId ?? undefined,
+          messageId: options?.assistantMessageId,
+        });
         if (currentProjectIdRef.current !== projectId) return;
 
         setMessages((prev) => {
@@ -207,6 +208,9 @@ export function useChatHistory({
           return null;
         }
 
+        if (targetSession && historyMessages.some(message => message.session_id !== targetSession.id)) {
+          throw new Error("Conversation changed during history load");
+        }
         const loadedMessages = mapBackendHistoryMessages(historyMessages, t);
 
         setMessages(loadedMessages);
@@ -263,7 +267,7 @@ export function useChatHistory({
     async (params: {
       isHistoryLoadBlockedRef: MutableRefObject<boolean>;
       sendLockRef: MutableRefObject<boolean>;
-      newChatAfterStopRef: MutableRefObject<boolean>;
+      newChatAfterStopRef?: MutableRefObject<boolean>;
       messagesScrollContainerRef: MutableRefObject<HTMLDivElement | null>;
       shouldAutoScrollRef: MutableRefObject<boolean>;
       oldestBackendMessageId?: string | null;
@@ -276,7 +280,7 @@ export function useChatHistory({
         params.isHistoryLoadBlockedRef.current ||
         params.sendLockRef.current ||
         creatingSessionRef.current !== null ||
-        params.newChatAfterStopRef.current
+        params.newChatAfterStopRef?.current
       ) {
         return;
       }
@@ -312,7 +316,7 @@ export function useChatHistory({
           params.isHistoryLoadBlockedRef.current ||
           params.sendLockRef.current ||
           creatingSessionRef.current !== null ||
-          params.newChatAfterStopRef.current
+          params.newChatAfterStopRef?.current
         ) {
           return;
         }

@@ -1,11 +1,13 @@
 import json
 from datetime import timedelta
 
+import pytest
 from sqlmodel import select
 
 from config.datetime_utils import utcnow
+from core.error_handler import APIException
 from models import ChatMessage, ChatMessageArchive, ChatSession
-from tests._factories import make_chat_session, make_user_project
+from tests._factories import make_chat_session, make_file, make_project, make_user_project
 
 
 async def test_search_rename_and_branch_across_archives(client, db_session):
@@ -40,6 +42,9 @@ async def test_search_rename_and_branch_across_archives(client, db_session):
     result = await client.post(f"{path}/branch", json=payload, headers=headers)
     assert result.status_code == 200, result.text
     data = result.json()
+    assert data["session"]["kind"] == "branch"
+    assert data["session"]["parent_session_id"] == source.id
+    assert data["session"]["fork_message_id"] == latest.id
     assert data["question"] == "灯塔" and data["references"] == references
     assert data["session"]["message_count"] == 2
     copied = (await client.get(f"{root}/recent", headers=headers)).json()
@@ -51,6 +56,9 @@ async def test_search_rename_and_branch_across_archives(client, db_session):
     fork = await client.post(f"{path}/branch", json={**payload, "mode": "through", "message_id": answer.id}, headers=headers)
     assert fork.json()["session"]["message_count"] == 2
     assert len(db_session.exec(select(ChatSession).where(ChatSession.project_id == project.id)).all()) == 3
+    first = await client.post(f"{path}/branch", json={**payload, "mode": "through", "message_id": old.id}, headers=headers)
+    assert first.json()["session"]["message_count"] == 1
+    assert [m["content"] for m in (await client.get(f"{root}/recent", headers=headers)).json()] == ["100% 月光"]
 
 
 def test_only_reusable_references_are_saved():
@@ -86,3 +94,91 @@ def test_history_replays_quoted_passages_separately_from_author_instructions(db_
     content = history.items[-1]["content"]
     assert "塔楼" in content and "守夜人离开了。" in content and "source-id" in content
     assert "historical_references" in content and len(content) < 5000
+
+
+async def test_pin_archive_trash_restore_and_home_are_scoped(client, db_session):
+    from agent.core.message_manager import MessageManager
+
+    user, headers, book = make_user_project(db_session)
+    book_two = make_project(db_session, user.id)
+    other, _, other_book = make_user_project(db_session)
+    make_chat_session(db_session, other.id, other_book.id, message_count=3)
+    second = make_chat_session(db_session, user.id, book_two.id, message_count=2)
+    root = f"/api/v1/chat/session/{book.id}"
+    first = (await client.post(f"{root}/new", headers=headers)).json()
+    manager = MessageManager(project_id=book.id, user_id=user.id)
+    manager._save_messages_with_session(db_session, first["id"], " 海风  \n 归途", "记下了")
+    path = f"{root}/history/{first['id']}"
+    assert (await client.get(path, headers=headers)).json()["title"] == "海风 归途"
+    pinned = await client.patch(path, headers=headers, json={"pinned": True})
+    assert pinned.json()["pinned"] is True
+    new = (await client.post(f"{root}/new?title=自定义", headers=headers)).json()
+    manager._save_messages_with_session(db_session, new["id"], "保留原题", "好")
+    listing = (await client.get(f"{root}/list", headers=headers)).json()
+    assert [row["title"] for row in listing["sessions"]] == ["海风 归途", "自定义"]
+    home = (await client.get("/api/v1/chat/recent", headers=headers)).json()
+    assert {s["id"] for s in home["sessions"]} == {first["id"], second.id, new["id"]}
+    await client.patch(path, headers=headers, json={"archived": True})
+    archived = (await client.get(f"{root}/list?view=archived", headers=headers)).json()
+    assert [s["id"] for s in archived["sessions"]] == [first["id"]]
+    await client.patch(path, headers=headers, json={"deleted": True})
+    assert (await client.get(f"{path}/recent", headers=headers)).status_code == 404
+    assert (await client.get(path, headers=headers)).status_code == 404
+    trashed = (await client.get(f"{root}/list?view=deleted", headers=headers)).json()
+    assert [s["id"] for s in trashed["sessions"]] == [first["id"]]
+    assert (await client.get(f"{root}/list?q=海风&view=all", headers=headers)).json()["sessions"] == []
+    await client.patch(path, headers=headers, json={"deleted": False, "archived": False})
+    assert len((await client.get(f"{path}/recent", headers=headers)).json()) == 2
+    invalid = await client.post(f"{root}/new?temporary=true&parent_session_id={second.id}", headers=headers)
+    assert invalid.status_code == 404
+    temp = (await client.post(f"{root}/new?temporary=true&parent_session_id={first['id']}", headers=headers)).json()
+    assert temp["kind"] == "temporary" and temp["parent_session_id"] == first["id"]
+    assert temp["message_count"] == 0
+    kept = await client.patch(f"{root}/history/{temp['id']}", headers=headers, json={"kind": "normal"})
+    assert kept.json()["kind"] == "normal"
+
+
+def test_context_only_includes_explicit_owned_sources(db_session):
+    from agent.loop.turn_context import build_loop_turn_context
+
+    user, _, book = make_user_project(db_session)
+    book_two = make_project(db_session, user.id, name="雨季")
+    other, _, other_book = make_user_project(db_session)
+    file = make_file(db_session, book_two.id, content="黄鹂", file_metadata='{"folio_status":"discarded"}')
+    foreign = make_file(db_session, other_book.id, content="别人的秘密")
+    history = make_chat_session(db_session, user.id, book.id, is_active=False, kind="temporary")
+    other_thread = make_chat_session(db_session, user.id, book_two.id)
+    active = make_chat_session(db_session, user.id, book.id)
+    db_session.add_all([
+        ChatMessageArchive(session_id=history.id, role="user", content="海" * 10_000 + "灯塔100%信号"),
+        ChatMessage(session_id=history.id, role="assistant", content="灯塔1000无关"),
+    ])
+    db_session.commit()
+
+    def context(**metadata):
+        return build_loop_turn_context(
+            db_session, project_id=book.id, user_id=user.id, chat_session_id=active.id, metadata=metadata, language="zh",
+        )
+
+    blank = context()
+    assert "黄鹂" not in blank.text and "100%信号" not in blank.text
+    scoped = context(
+        cross_project_files=[{"project_id": book_two.id, "file_id": file.id}],
+        history_session_ids=[history.id], history_query="灯塔100%",
+    )
+    assert all(key in scoped.text for key in ("雨季", "黄鹂", "discarded", "temporary", "100%信号"))
+    assert file.id not in scoped.read_snapshots and "1000无关" not in scoped.text
+    assert len(scoped.text) < len(blank.text) + 5000
+    for metadata in (
+        {"cross_project_files": [{"project_id": other_book.id, "file_id": foreign.id}]},
+        {"cross_project_files": [{"project_id": book_two.id, "file_id": foreign.id}]},
+        {"history_session_ids": [other_thread.id]},
+        {"history_session_ids": [active.id]},
+        {"history_session_ids": "any"},
+    ):
+        with pytest.raises(APIException):
+            context(**metadata)
+    history.deleted = True
+    db_session.commit()
+    with pytest.raises(APIException):
+        context(history_session_ids=[history.id])

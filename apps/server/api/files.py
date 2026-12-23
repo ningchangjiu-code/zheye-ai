@@ -57,6 +57,7 @@ from models.file_version import (
     CHANGE_TYPE_EDIT,
     CHANGE_TYPE_RESTORE,
 )
+from services.chat_attachment_parser import MAX_TEXT_CHARS, MAX_UPLOAD_BYTES, decode_text
 from services.core.auth_service import get_current_active_user
 from services.features.activation_event_service import activation_event_service
 from services.features.file_version_service import get_file_version_service
@@ -73,6 +74,7 @@ from services.file_tree_rules import (
     restore_deleted_file,
     validate_parent_assignment,
 )
+from services.resumable_uploads import resolve_upload
 from services.writing_stats_service import record_writing_activity
 from utils.logger import get_logger, log_with_context
 from utils.text_metrics import count_words
@@ -90,15 +92,15 @@ router = APIRouter(prefix="/api/v1", tags=["files"])
 
 
 # ==================== Material Upload Constants ====================
-MATERIAL_MAX_CHARS = 200_000  # Maximum 20万字
-MATERIAL_MAX_BYTES = 2_000_000  # 2MB hard byte cap
+MATERIAL_MAX_CHARS = MAX_TEXT_CHARS
+MATERIAL_MAX_BYTES = MAX_UPLOAD_BYTES
 ALLOWED_EXTENSIONS = {".txt", ".md"}  # 纯文本；.md 与导入正文一样按纯文本读，不解析 Markdown
 MATERIAL_AUTO_SPLIT_TRIGGER_CHARS = 20_000  # Auto-split long uploads above this size
 MATERIAL_AUTO_SPLIT_MAX_CHARS = 20_000  # Keep each generated snippet manageable
 
 # ==================== Draft Upload Constants ====================
-DRAFT_MAX_CHARS = 500_000            # 单文件最大 50 万字
-DRAFT_MAX_BYTES = 5_000_000          # 单文件 5MB
+DRAFT_MAX_CHARS = MAX_TEXT_CHARS
+DRAFT_MAX_BYTES = MAX_UPLOAD_BYTES
 DRAFT_MAX_FILES = 20                 # 单次最多 20 个文件
 ALLOWED_DRAFT_EXTENSIONS = {".txt", ".md"}
 
@@ -1892,6 +1894,7 @@ def get_file_tree(
 def upload_material(
     project_id: str,
     file: UploadFile = FastAPIFile(...),
+    upload_id: Annotated[str | None, Form()] = None,
     current_user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
     accept_language: Annotated[str | None, Header(alias="Accept-Language")] = None,
@@ -1901,12 +1904,15 @@ def upload_material(
 
     Constraints:
     - Only .txt and .md files allowed (both read as plain text)
-    - Maximum 200,000 characters (约 20 万字)
+    - Maximum 20 MiB and 10 million characters
     - File will be created as snippet(s) under the material folder
     - Long uploads (>2万字) are auto-split (chapter-aware when possible)
     """
     # 1. Check project ownership
     verify_project_ownership(project_id, current_user, session)
+
+    if upload_id:
+        file = resolve_upload(session, current_user.id, upload_id, file, "snippet", project_id)
 
     # 2. Validate file extension
     if not file.filename:
@@ -1936,14 +1942,7 @@ def upload_material(
             content_bytes.extend(chunk)
 
         raw_bytes = bytes(content_bytes)
-        # Try UTF-8 first, then fall back to other encodings
-        try:
-            content = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            try:
-                content = raw_bytes.decode("gbk")
-            except UnicodeDecodeError:
-                content = raw_bytes.decode("utf-8", errors="ignore")
+        content = decode_text(raw_bytes)
     except APIException:
         raise
     except (UnicodeDecodeError, ValueError) as e:
@@ -2033,6 +2032,7 @@ class UploadDraftsResponse(BaseModel):
 def upload_drafts(
     project_id: str,
     files: list[UploadFile] = FastAPIFile(...),
+    upload_id: Annotated[str | None, Form()] = None,
     parent_id: str | None = Form(None),
     current_user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
@@ -2048,6 +2048,11 @@ def upload_drafts(
     """
     # 1. Check project ownership
     verify_project_ownership(project_id, current_user, session)
+
+    if upload_id:
+        if len(files) != 1:
+            raise APIException(error_code=ErrorCode.VALIDATION_ERROR, status_code=422)
+        files = [resolve_upload(session, current_user.id, upload_id, files[0], "draft", project_id)]
 
     # 2. Validate file count
     if len(files) > DRAFT_MAX_FILES:
@@ -2122,19 +2127,12 @@ def upload_drafts(
                 errors.append(f"{upload_file.filename}: {ErrorCode.FILE_TOO_LARGE}")
                 continue
 
-            # 4d. Decode content
-            raw_bytes = bytes(content_bytes)
+            # 4d. Decode content without silently dropping or replacing invalid characters.
             try:
-                if raw_bytes.startswith(b'\xff\xfe') or raw_bytes.startswith(b'\xfe\xff'):
-                    content = raw_bytes.decode("utf-16")
-                else:
-                    content = raw_bytes.decode("utf-8")
-                content = content.lstrip('\ufeff')
-            except UnicodeDecodeError:
-                try:
-                    content = raw_bytes.decode("gb18030")
-                except UnicodeDecodeError:
-                    content = raw_bytes.decode("utf-8", errors="replace")
+                content = decode_text(bytes(content_bytes))
+            except ValueError as exc:
+                errors.append(f"{upload_file.filename}: {exc}")
+                continue
 
             # 4e. Validate content length
             char_count = len(content)

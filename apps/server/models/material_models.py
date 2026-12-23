@@ -49,6 +49,15 @@ class Novel(SQLModel, table=True):
     world_view: Optional["WorldView"] = Relationship(back_populates="novel")
 
 
+class IndexedMaterialSource(SQLModel, table=True):
+    """Original private upload for standalone libraries without a processing worker."""
+
+    __tablename__ = "indexed_material_source"
+
+    novel_id: int = Field(foreign_key="novels.id", ondelete="CASCADE", primary_key=True)
+    payload: bytes
+
+
 class Chapter(SQLModel, table=True):
     """Chapter content and metadata."""
 

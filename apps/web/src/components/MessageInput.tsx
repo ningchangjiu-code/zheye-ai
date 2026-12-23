@@ -5,7 +5,7 @@
  * - Accessory chips, suggestions, and "/" skill quick-picker (`ChatInputAccessories`)
  * - Suggestion selection/dismissal state (`useChatSuggestions`)
  * - "/" skill command state & keyboard navigation (`useSlashSkillMenu`)
- * - Voice, send, stop (with arming delay), and steering controls (`ComposerActionControls`)
+ * - Voice, send, stop, and steering controls (`ComposerActionControls`)
  *
  * @module components/MessageInput
  */
@@ -31,8 +31,8 @@ import { FileMentionMenu, filterProjectMentions, type ProjectMention } from "./c
 import type { FileTreeNode } from "../types";
 import { fileApi } from "../lib/api";
 
-/** How long the stop button ignores presses after it replaces the send button. */
-export const STOP_ARM_DELAY_MS = 1500;
+
+
 const TEXTAREA_MIN_HEIGHT_PX = 64;
 const TEXTAREA_AUTO_MAX_HEIGHT_PX = 120;
 
@@ -43,7 +43,7 @@ interface MessageInputProps {
   /** Focus after an explicit cross-panel action without changing or sending the draft. */
   focusRequest?: number;
   /** Send a new turn. `extraMetadata.entry` is "suggestion" when sending a suggestion unchanged. */
-  onSend: (message: string, selectedSkillIds: string[], extraMetadata?: Record<string, unknown>) => void;
+  onSend: (message: string, selectedSkillIds: string[], extraMetadata?: Record<string, unknown>) => boolean | void;
   /** Disables both editing and sending. */
   disabled?: boolean;
   /** Disables sending while allowing draft typing; defaults to `disabled`. */
@@ -146,22 +146,6 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const textareaMinHeightPx = isMobile ? 44 : TEXTAREA_MIN_HEIGHT_PX;
   const effectiveSendDisabled = (sendDisabled ?? disabled) || !!uploads?.items.some(item => !item.parsed);
   const inputDisabled = disabled;
-
-  // The stop button takes the send button's place the moment a message goes out,
-  // so a double tap on send used to stop the round before anything was written.
-  // Ignore it until STOP_ARM_DELAY_MS after it appears.
-  const stopShown = Boolean(onCancel) && effectiveSendDisabled;
-  const [stopArmed, setStopArmed] = useState(false);
-  const [prevStopShown, setPrevStopShown] = useState(stopShown);
-  if (prevStopShown !== stopShown) {
-    setPrevStopShown(stopShown);
-    setStopArmed(false);
-  }
-  useEffect(() => {
-    if (!stopShown) return;
-    const timer = setTimeout(() => setStopArmed(true), STOP_ARM_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [stopShown]);
 
   // Steering is offered while the agent is generating: the textarea stays
   // editable and submitting dispatches a follow-up instruction instead of a brand-new turn.
@@ -303,7 +287,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       const caret = Math.max(0, mentionQuery.start);
       textareaRef.current?.setSelectionRange(caret, caret);
     });
-  }, [addMaterial, input, isAtLimit, isMaterialAttached, mentionQuery, setInput, skillMenu.syncWithInputValue, t]);
+  }, [addMaterial, input, isAtLimit, isMaterialAttached, mentionQuery, setInput, skillMenu, t]);
 
   const acceptSuggestion = (suggestion: string) => {
     if (!input) {
@@ -364,17 +348,11 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       const fromSuggestion = suggestions.consumePickedSuggestionMatch(message);
       const skillIds = selectedSkills.map((skill) => skill.id);
       lastSentRef.current = { message, skills: selectedSkills };
-      if (uploads?.items.length) {
-        onSend(message, skillIds, {
-          ...(fromSuggestion ? { entry: "suggestion" } : {}),
-          chat_attachment_ids: uploads.items.map(item => item.parsed?.id),
-        });
-      } else if (fromSuggestion) {
-        onSend(message, skillIds, { entry: "suggestion" });
-      } else {
-        onSend(message, skillIds);
-      }
-      // 与输入框文本保持一致：发送即清空（onSend 不回报失败）。
+      const extra: Record<string, unknown> = {};
+      if (fromSuggestion) extra.entry = "suggestion";
+      if (uploads?.items.length) extra.chat_attachment_ids = uploads.items.map(item => item.parsed?.id);
+      const accepted = Object.keys(extra).length ? onSend(message, skillIds, extra) : onSend(message, skillIds);
+      if (accepted === false) return;
       setInput("");
       clearSkills();
       if (textareaRef.current && layout === "auto") {
@@ -439,20 +417,9 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     }
   };
 
-  const stopButtonLabel = isStopping
-    ? t("chat:input.stopping")
-    : stopArmed
-      ? t("chat:input.stop")
-      : t("chat:input.stopArming", { defaultValue: "正在开始，稍后可停止" });
-
+  const stopButtonLabel = isStopping ? t("chat:input.stopping") : t("chat:input.stop");
   const handleCancel = () => {
-    if (isStopping) return;
-    if (!stopArmed) {
-      // Every press gets an answer: the round is just starting, stop works in a moment.
-      toast.info(t("chat:input.stopArming", { defaultValue: "正在开始，稍后可停止" }));
-      return;
-    }
-    onCancel?.();
+    if (!isStopping) onCancel?.();
   };
 
   const handleSuggestionClick = (suggestion: string) => {
@@ -603,7 +570,6 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           steerPending={steerPending}
           hasCancelHandler={Boolean(onCancel)}
           isStopping={isStopping}
-          stopArmed={stopArmed}
           stopButtonLabel={stopButtonLabel}
           onVoiceResult={handleVoiceResult}
           onSteer={() => {

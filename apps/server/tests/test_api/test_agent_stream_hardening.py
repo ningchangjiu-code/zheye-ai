@@ -1658,6 +1658,15 @@ async def test_timeout_terminal_precedes_slow_refund_and_keeps_its_final_result(
         assert logs[-1]["client_disconnected"] is disconnect
 
 
+async def _wait_past_deadline():
+    # The Windows event loop can wake sleep() one clock tick early. Check
+    # the same monotonic clock the pump uses before simulating another read.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + agent_api.AGENT_RUN_WALL_CLOCK_TIMEOUT_S
+    while loop.time() <= deadline:
+        await asyncio.sleep(0.01)
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("terminal_kind", ["done", "error", "workflow_complete", "workflow_stopped"])
 @pytest.mark.parametrize("backlog", [0, 32])
@@ -1692,7 +1701,7 @@ async def test_queued_terminal_cannot_suppress_delivered_deadline_terminal(clien
         delivered = [await anext(iterator)]
         await asyncio.wait_for(terminal_generated.wait(), 0.2)
         # Simulate consumer backpressure crossing the application deadline.
-        await asyncio.sleep(0.03)
+        await _wait_past_deadline()
         next_frame = asyncio.create_task(anext(iterator))
         try:
             frame = await asyncio.wait_for(asyncio.shield(next_frame), 0.2)
@@ -1735,7 +1744,7 @@ async def test_delivered_terminal_is_not_duplicated_after_consumer_deadline(clie
         response = await _stream(db_session, user, project, None)
         iterator = response.body_iterator
         delivered = [await anext(iterator), await anext(iterator)]
-        await asyncio.sleep(0.03)
+        await _wait_past_deadline()
         gate.set()
         delivered.extend([frame async for frame in iterator])
         text = "".join(delivered)

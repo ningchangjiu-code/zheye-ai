@@ -356,6 +356,11 @@ def get_subscription_status(
     # Resolve effective plan and subscription row in a single subscription lookup.
     plan, subscription = quota_service.get_user_plan_and_subscription(session, current_user.id)
     features = _normalize_plan_features_for_response(plan.features, plan.name)
+    if quota_service._creative_mode_unlimited():
+        # Reflect effective personal-workspace access without changing the plan or catalog.
+        features["materials_library_access"] = quota_service.get_plan_feature(plan, "materials_library_access")
+        features["material_decompositions"] = quota_service.get_plan_feature(plan, "material_decompositions")
+        features["materials_chapter_only"] = quota_service.materials_chapter_only()
     now = utcnow()
 
     last_expired_plan: str | None = None

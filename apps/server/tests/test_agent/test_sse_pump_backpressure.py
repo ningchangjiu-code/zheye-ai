@@ -5,7 +5,27 @@ import json
 
 import pytest
 
-from agent.core.sse_pump import SSEStreamPump, StreamDeadlineExceeded
+from agent.core.sse_pump import SSEStreamPump, StreamDeadlineExceeded, StreamStoppedByUser
+
+
+@pytest.mark.asyncio
+async def test_explicit_stop_interrupts_provider_even_when_stream_subscriber_is_paused():
+    cancelled = asyncio.Event()
+
+    async def source():
+        try:
+            yield "session_started"
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    pump = SSEStreamPump(source(), heartbeat_interval_s=15)
+    iterator = pump.__aiter__()
+    assert await anext(iterator) == "session_started"
+    pump.request_stop()
+    await asyncio.wait_for(cancelled.wait(), timeout=1)
+    with pytest.raises(StreamStoppedByUser):
+        await anext(iterator)
 
 
 @pytest.mark.asyncio

@@ -431,6 +431,7 @@ export interface UseChatStreamingReturn {
 }
 
 export interface UseAgentStreamOptions {
+  threadScope?: string;
   /**
    * Flush interval (ms) for streaming content batching.
    *
@@ -542,7 +543,7 @@ export interface UseAgentStreamReturn {
   /** Current stream state */
   state: AgentStreamState;
   /** Start streaming request. Returns this round's client run token. */
-  startStream: (request: Omit<AgentRequest, "project_id">) => string;
+  startStream: (request: Omit<AgentRequest, "project_id">, resumeToken?: string) => string;
   /**
    * Author pressed stop: ask the server to end the run so it can settle billing as an
    * author stop. The request is re-sent in the background until it reaches the server.

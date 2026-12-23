@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { materialsApi, type MaterialNovel } from "../../lib/materialsApi";
+import type { UploadProgress } from "../../lib/resumableUpload";
 import { ApiError } from "../../lib/apiClient";
 import { handleApiError } from "../../lib/errorHandler";
 import { getLocaleCode } from "../../lib/i18n-helpers";
@@ -41,6 +42,9 @@ export function useMaterialsPageState() {
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
+  const uploadController = useRef<AbortController | null>(null);
+  const selection = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [trialSelection, setTrialSelection] = useState<MaterialTrialSelection | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -195,6 +199,8 @@ export function useMaterialsPageState() {
 
   const handleCloseUploadModal = () => {
     if (uploading) return;
+    selection.current++;
+    setProgress(null);
     setShowUploadModal(false);
     setFile(null);
     setTrialSelection(null);
@@ -209,12 +215,18 @@ export function useMaterialsPageState() {
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
-    if (selectedFile) {
-      // A free trial only checks and uploads the first chapters of the book.
+    if (selectedFile && !uploadController.current) {
+      const current = ++selection.current;
+      const previousName = file?.name.replace(/\.[^/.]+$/, "");
+      setProgress(null);
+      setFile(null);
+      setError(null);
+      // A free trial checks the first chapters. The server verifies and cuts them again.
       const prepared = await prepareMaterialUpload(selectedFile, t, {
         trialMaxChapters: trialAvailable ? materialTrial?.max_chapters : null,
         trialMaxCharacters: trialAvailable ? materialTrial?.max_characters : null,
       });
+      if (selection.current !== current) return;
       if (prepared.error !== null) {
         setFile(null);
         setTrialSelection(null);
@@ -227,9 +239,7 @@ export function useMaterialsPageState() {
 
       setFile(selectedFile);
       setTrialSelection(prepared.trial);
-      if (!title) {
-        setTitle(selectedFile.name.replace(/\.[^/.]+$/, ""));
-      }
+      setTitle(existing => !existing || existing === previousName ? selectedFile.name.replace(/\.[^/.]+$/, "") : existing);
       setError(null);
     }
   };
@@ -239,14 +249,17 @@ export function useMaterialsPageState() {
   };
 
   const handleUpload = async () => {
-    if (!file || isMaterialsQuotaExhausted) return;
+    if (!file || isMaterialsQuotaExhausted || uploadController.current) return;
 
+    const controller = new AbortController();
+    uploadController.current = controller;
     setUploading(true);
     setError(null);
     const uploadingWithTrial = trialAvailable;
 
     try {
-      await materialsApi.upload(file, title || undefined);
+      await materialsApi.upload(file, title || undefined, setProgress, controller.signal);
+      setProgress(null);
       setShowUploadModal(false);
       setFile(null);
       setTrialSelection(null);
@@ -254,6 +267,8 @@ export function useMaterialsPageState() {
       queryClient.invalidateQueries({ queryKey: ["materials"] });
       queryClient.invalidateQueries({ queryKey: subscriptionQueryKeys.quota() });
     } catch (err) {
+      if (controller.signal.aborted) return;
+      setProgress(current => current?.phase === "processing" ? null : current);
       const message = resolveMaterialUploadErrorMessage(err, t, t("materials:uploadError"));
       setError(message);
       if (uploadingWithTrial) {
@@ -274,6 +289,7 @@ export function useMaterialsPageState() {
         setError(exhaustedMessage);
       }
     } finally {
+      uploadController.current = null;
       setUploading(false);
     }
   };
@@ -324,6 +340,7 @@ export function useMaterialsPageState() {
     isSubscriptionLoading,
     isSubscriptionError,
     refetchSubscriptionStatus,
+    chapterOnly: subscriptionFeatures.materials_chapter_only === true,
     materialTrial,
     trialAvailable,
     trialCharacterLimit,
@@ -357,6 +374,8 @@ export function useMaterialsPageState() {
     title,
     setTitle,
     uploading,
+    progress,
+    pauseUpload: () => uploadController.current?.abort(),
     error,
     trialSelection,
     fileInputRef,

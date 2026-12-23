@@ -1,5 +1,8 @@
 import React from "react";
-import { ProjectProvider } from "../contexts/ProjectContext";
+import { DraftScope } from "../hooks/useThreadDraftItems";
+import { useAuth } from "../contexts/AuthContext";
+import { bookKey, draftKey, useWorkspaces } from "../stores/threads";
+import { ProjectProvider, useProject } from "../contexts/ProjectContext";
 import { MaterialAttachmentProvider } from "../contexts/MaterialAttachmentContext";
 import { MaterialLibraryProvider } from "../contexts/MaterialLibraryContext";
 import { TextQuoteProvider } from "../contexts/TextQuoteContext";
@@ -21,6 +24,7 @@ export function ProtectedProviders({ children }: { children: React.ReactNode }) 
   return (
     <ProjectProvider>
       <MaterialLibraryProvider>
+        <ScopedDraft>
         <MaterialAttachmentProvider>
           <TextQuoteProvider>
             <SkillTriggerProvider>
@@ -28,7 +32,17 @@ export function ProtectedProviders({ children }: { children: React.ReactNode }) 
             </SkillTriggerProvider>
           </TextQuoteProvider>
         </MaterialAttachmentProvider>
+        </ScopedDraft>
       </MaterialLibraryProvider>
     </ProjectProvider>
   );
+}
+
+function ScopedDraft({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const { currentProjectId } = useProject();
+  const book = bookKey(user?.id, currentProjectId);
+  const id = useWorkspaces(all => all[book]?.active?.id);
+  const scope = React.useMemo(() => ({ key: draftKey(book, id), session: id }), [book, id]);
+  return <DraftScope.Provider value={scope}>{children}</DraftScope.Provider>;
 }

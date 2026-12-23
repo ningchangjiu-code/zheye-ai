@@ -25,7 +25,7 @@ from sqlmodel import Session, select
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from config.datetime_utils import normalize_datetime_to_utc, utcnow
-from config.material_settings import TrialLimits, trial_limits
+from config.material_settings import STAGE_KEYS, TrialLimits, trial_limits
 from core.error_codes import ErrorCode
 from core.error_handler import APIException
 from core.messages import get_message
@@ -37,7 +37,7 @@ from core.permissions import (
 from database import get_session
 from middleware.rate_limit import get_client_ip, require_user_rate_limit
 from models import User
-from models.material_models import IngestionJob, Novel
+from models.material_models import Chapter, IndexedMaterialSource, IngestionJob, Novel
 from services.core.auth_service import get_current_active_user
 from services.infra.upload_storage import (
     LocalUploadStorage,
@@ -58,6 +58,7 @@ from services.material.novel_text import (
 )
 from services.material.trial_network import claim_network_seat, network_seat_taken
 from services.quota_service import quota_service
+from services.resumable_uploads import resolve_upload
 from services.usage.free_ai_network_quota import require_canonical_request_path
 from utils.logger import get_logger
 
@@ -183,6 +184,7 @@ class _UploadAnalysis:
     # trial kept only the first chapters).
     source_chapter_count: int
     source_char_count: int
+    chapters: list[dict] | None = None
 
 
 def _content_too_long(
@@ -204,6 +206,8 @@ def _content_too_long(
 def _analyze_upload(
     content_bytes: bytes,
     trial: TrialLimits | None = None,
+    *,
+    chapter_only: bool = False,
 ) -> _UploadAnalysis:
     """
     Decode and split the upload exactly like the ingestion worker's stage0.
@@ -221,11 +225,13 @@ def _analyze_upload(
 
     try:
         text, encoding = decode_novel_bytes(content_bytes)
-    except NovelDecodeError as exc:
+    except (NovelDecodeError, UnicodeDecodeError) as exc:
         raise APIException(
             error_code=ErrorCode.FILE_ENCODING_UNSUPPORTED,
             status_code=400,
         ) from exc
+    if "\x00" in text:
+        raise APIException(error_code=ErrorCode.FILE_ENCODING_UNSUPPORTED, status_code=400)
     source_char_count = len(text)
 
     if trial is not None:
@@ -245,7 +251,8 @@ def _analyze_upload(
 
     if source_char_count > MAX_TEXT_CHARACTERS:
         raise _content_too_long(source_char_count)
-    chapter_count = len(split_novel_text(text))
+    chapters = split_novel_text(text, allow_unheaded_sections=chapter_only)
+    chapter_count = len(chapters)
     if chapter_count == 0:
         raise APIException(error_code=ErrorCode.MATERIAL_NO_CHAPTERS, status_code=400)
     if chapter_count > material_settings.MAX_CHAPTERS_PER_NOVEL:
@@ -264,7 +271,50 @@ def _analyze_upload(
         chapter_count=chapter_count,
         source_chapter_count=chapter_count,
         source_char_count=source_char_count,
+        chapters=chapters if chapter_only else None,
     )
+
+
+def _index_material(
+    session: Session, user_id: str, title: str, author: str | None, filename: str, analysis: _UploadAnalysis,
+) -> MaterialUploadResponse:
+    """Commit source and chapters together. AI processing starts only on an explicit retry."""
+    if not analysis.chapters:
+        raise APIException(error_code=ErrorCode.MATERIAL_NO_CHAPTERS, status_code=400)
+    novel = Novel(
+        user_id=user_id, title=title, author=author,
+        source_meta=json.dumps({
+            "file_size": len(analysis.content_bytes), "char_count": analysis.char_count,
+            "chapter_count": analysis.chapter_count, "encoding": analysis.encoding,
+            "original_filename": filename, "has_indexed_source": True,
+        }),
+    )
+    session.add(novel)
+    session.flush()
+    session.add(IndexedMaterialSource(novel_id=novel.id, payload=analysis.content_bytes))
+    session.add_all([
+        Chapter(
+            novel_id=novel.id, chapter_number=row["chapter_number"],
+            title=row["title"], original_content=row["content"],
+        )
+        for row in analysis.chapters
+    ])
+    # The ingestion worker reuses a complete set of persisted chapters by novel ID.
+    job = IngestionJob(
+        novel_id=novel.id, source_path=f"indexed://{novel.id}", status="indexed",
+        total_chapters=analysis.chapter_count,
+    )
+    job.update_stage_progress("index", "completed")
+    IngestionJobsService.set_billing(job, quota_charged=False, quota_mode="index_only")
+    session.add(job)
+    session.flush()
+    IngestionJobsService().set_enabled_stages(session, job.id, dict.fromkeys(STAGE_KEYS, False))
+    result = MaterialUploadResponse(
+        novel_id=novel.id, title=title, job_id=job.id, status=job.status,
+        message="已保存原文并完成分章，连接拆书服务后可继续 AI 拆解。",
+    )
+    session.commit()
+    return result
 
 
 def _trial_network_refused() -> APIException:
@@ -290,13 +340,18 @@ def _check_upload_content_length(request: Request) -> None:
         raise APIException(error_code=ErrorCode.FILE_TOO_LARGE, status_code=413)
 
 
-async def _read_upload_file(request: Request) -> StarletteUploadFile:
+async def _read_upload_file(request: Request) -> tuple[StarletteUploadFile, str | None]:
     """Parse the multipart body (one file part) after auth and size pre-checks."""
     form = await request.form(max_files=1, max_fields=10)
     upload = form.get("file")
     if not isinstance(upload, StarletteUploadFile):
         raise APIException(error_code=ErrorCode.VALIDATION_ERROR, status_code=400)
-    return upload
+    upload_id = form.get("upload_id")
+    if upload_id is not None and (
+        not isinstance(upload_id, str) or not 1 <= len(upload_id) <= 128 or upload.size != 0
+    ):
+        raise APIException(error_code=ErrorCode.VALIDATION_ERROR, status_code=400)
+    return upload, upload_id
 
 
 def _mark_job_dispatch_failed(
@@ -348,7 +403,10 @@ _UPLOAD_OPENAPI_EXTRA = {
                 "schema": {
                     "type": "object",
                     "required": ["file"],
-                    "properties": {"file": {"type": "string", "format": "binary"}},
+                    "properties": {
+                        "file": {"type": "string", "format": "binary"},
+                        "upload_id": {"type": "string", "description": "Verified part set for this empty file field"},
+                    },
                 }
             }
         },
@@ -383,7 +441,7 @@ async def upload_material(
     Constraints:
     - Paid materials-library entitlement (or an unused free trial) and per-user
       rate limit are checked before the request body is read
-    - Only .txt files allowed, maximum 20MB, maximum 500,000 characters
+    - Only .txt files allowed, maximum 20MB, maximum 4,000,000 characters
     - The text must split into 1..MATERIAL_MAX_CHAPTERS_PER_NOVEL chapters
     - A free trial keeps only its first complete chapters: its own character
       limit applies to those, and only those are stored and dispatched. Once the
@@ -392,16 +450,20 @@ async def upload_material(
     """
     # Size pre-check, then parse the (single-file) multipart body.
     _check_upload_content_length(request)
-    file = await _read_upload_file(request)
-    return await process_material_upload(
-        file=file,
-        title=title,
-        author=author,
-        current_user=current_user,
-        session=session,
-        client_ip=get_client_ip(request),
-        accept_language=accept_language or request.headers.get("accept-language"),
-    )
+    file, upload_id = await _read_upload_file(request)
+    try:
+        return await process_material_upload(
+            file=file,
+            upload_id=upload_id,
+            title=title,
+            author=author,
+            current_user=current_user,
+            session=session,
+            client_ip=get_client_ip(request),
+            accept_language=accept_language or request.headers.get("accept-language"),
+        )
+    finally:
+        await file.close()
 
 
 async def process_material_upload(
@@ -412,6 +474,7 @@ async def process_material_upload(
     session: Session,
     client_ip: str | None,
     accept_language: str | None = None,
+    upload_id: str | None = None,
 ) -> MaterialUploadResponse:
     """Validate an uploaded novel, charge one decomposition, and dispatch the flow."""
     # 1. Validate file extension
@@ -425,14 +488,6 @@ async def process_material_upload(
             status_code=400,
         )
 
-    # 2. Bounded read, then decode + chapter pre-check off the event loop.
-    content_bytes = await file.read(MAX_FILE_SIZE + 1)
-    if len(content_bytes) > MAX_FILE_SIZE:
-        raise APIException(
-            error_code=ErrorCode.FILE_TOO_LARGE,
-            status_code=400,
-        )
-
     # Paid authors spend a monthly decomposition; everyone else reaches this point
     # only with an unused free trial (require_materials_upload).
     use_trial = not quota_service.has_feature_access(
@@ -442,7 +497,26 @@ async def process_material_upload(
     if use_trial and limits is None:
         raise FeatureNotIncludedException(feature_type="material_decompose")
 
-    analysis = await run_in_threadpool(_analyze_upload, content_bytes, limits)
+    # A lazy quota reset can commit. Finish it before locking the staged upload
+    # so an interrupted or invalid finalization leaves the parts resumable.
+    if not use_trial:
+        check_quota("material_decompose", session, current_user.id)
+    elif network_seat_taken(session, client_ip):
+        raise _trial_network_refused()
+
+    # 2. Bounded read, then decode + chapter pre-check off the event loop.
+    if upload_id:
+        staged = await run_in_threadpool(resolve_upload, session, current_user.id, upload_id, file)
+        try:
+            content_bytes = await staged.read(MAX_FILE_SIZE + 1)
+        finally:
+            await staged.close()
+    else:
+        content_bytes = await file.read(MAX_FILE_SIZE + 1)
+    if len(content_bytes) > MAX_FILE_SIZE:
+        raise APIException(error_code=ErrorCode.FILE_TOO_LARGE, status_code=400)
+    chapter_only = not use_trial and quota_service.materials_chapter_only()
+    analysis = await run_in_threadpool(_analyze_upload, content_bytes, limits, chapter_only=chapter_only)
     # A trial stores and dispatches only the chapters it decomposes.
     content_bytes = analysis.content_bytes
     char_count = analysis.char_count
@@ -450,13 +524,12 @@ async def process_material_upload(
     original_filename = file.filename
     sanitized_original_filename = _sanitize_original_filename(original_filename)
     novel_title = title or os.path.splitext(file.filename)[0]
+    if chapter_only:
+        return await run_in_threadpool(
+            _index_material, session, current_user.id, novel_title, author, original_filename, analysis,
+        )
 
-    # Check before file I/O, then reserve authoritatively with job creation in
-    # one short transaction. No quota write lock spans the file write.
-    if not use_trial:
-        check_quota("material_decompose", session, current_user.id)
-    elif network_seat_taken(session, client_ip):
-        raise _trial_network_refused()
+    # Reserve authoritatively with job creation. No quota write lock spans the file write.
     dispatch_accepted = False
     job_id: int | None = None
     file_path: str | None = None
@@ -670,7 +743,7 @@ async def retry_material_job(
         )
 
     # Failed and partially completed jobs can resume their incomplete work.
-    if latest_job.status not in {"failed", "completed_with_errors"}:
+    if latest_job.status not in {"failed", "completed_with_errors", "indexed"}:
         raise APIException(
             error_code=ErrorCode.VALIDATION_ERROR,
             status_code=400,
@@ -681,6 +754,8 @@ async def retry_material_job(
     ):
         raise FeatureNotIncludedException(feature_type="material_decompose")
 
+    if quota_service.materials_chapter_only():
+        raise APIException(error_code=ErrorCode.MATERIAL_DISPATCH_FAILED, status_code=503)
     check_quota("material_decompose", session, current_user.id)
 
     quota_period_start = quota_service.reserve_feature_quota(

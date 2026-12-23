@@ -1,4 +1,5 @@
 import type { FileTreeNode } from "../types";
+import { prepareUpload, RESUMABLE_THRESHOLD, type UploadProgress } from "../lib/resumableUpload";
 import { api, authenticatedFetch, readApiError } from "../lib/apiClient";
 
 export interface ResourceSearchResult {
@@ -53,24 +54,29 @@ export const resourceExplorerApi = {
       { ordered_ids: orderedIds },
     ),
 
-  importTree: (projectId: string, parentId: string | null, entries: Array<{
+  importTree: async (projectId: string, parentId: string | null, entries: Array<{
     path: string;
     content: string;
     file_type?: string;
-  }>) =>
-    api.post<ImportResult>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/files/import-tree`,
-      { parent_id: parentId, entries },
-    ),
+  }>, onProgress?: (p: UploadProgress) => void) => {
+    const root = `/api/v1/projects/${encodeURIComponent(projectId)}/files`;
+    const payload = { parent_id: parentId, entries };
+    const bundle = new File([JSON.stringify(payload)], "tree.json", { type: "application/json" });
+    if (bundle.size < RESUMABLE_THRESHOLD) return api.post<ImportResult>(`${root}/import-tree`, payload);
+    const body = await prepareUpload(bundle, `tree:${projectId}:${parentId ?? ""}`, onProgress);
+    const response = await authenticatedFetch(`${root}/import-bundle`, { method: "POST", body }, { includeLanguage: true });
+    if (!response.ok) throw await readApiError(response);
+    return (await response.json()) as ImportResult;
+  },
 
   importZip: async (
     projectId: string,
     file: File,
     parentId: string | null,
     defaultFileType = "document",
+    onProgress?: (p: UploadProgress) => void,
   ) => {
-    const body = new FormData();
-    body.append("file", file);
+    const body = await prepareUpload(file, `zip:${projectId}:${parentId ?? ""}:${defaultFileType}`, onProgress);
     if (parentId) body.append("parent_id", parentId);
     body.append("default_file_type", defaultFileType);
 

@@ -96,7 +96,9 @@ test('editing a saved question forks it with original references and current mod
     { id: 'u', role: 'user', content: '谁在守塔？' },
     { id: 'a', role: 'assistant', content: '林岚在守塔。' },
   ].map(row => ({ ...row, session_id: session.id, created_at: new Date().toISOString() }))
-  await page.route(`${base}/recent**`, route => route.fulfill({ json: messages }))
+  await page.route(base, route => route.fulfill({ json: session }))
+  await page.route(`${base}/history/old/recent**`, route => route.fulfill({ json: messages }))
+  await page.route(`${base}/history/fork/recent**`, route => route.fulfill({ json: [] }))
   await page.route('**/api/auth/me/model-connection', route => route.fulfill({ json: {
     profiles: [
       { id: 'one', provider: 'A', model: 'first', reasoning_efforts: [], api_key_set: true },

@@ -410,7 +410,7 @@ export const MessageRow = React.memo(function MessageRow({
                 className={`flex flex-wrap items-center gap-0.5 transition-opacity duration-[var(--duration-instant)] ease-[var(--ease-standard)] ${
                   hasActiveFooterState
                     ? 'opacity-100'
-                    : 'opacity-100 md:opacity-50 md:group-hover/msg:opacity-100 md:group-focus-within/msg:opacity-100'
+                    : 'opacity-100 md:opacity-0 md:group-hover/msg:opacity-100 md:group-focus-within/msg:opacity-100'
                 }`}
               >
                 {copyableText && (
@@ -442,6 +442,11 @@ export const MessageRow = React.memo(function MessageRow({
                     </span>
                   </>
                 )}
+                {onConversationAction && anchor && (
+                  <button type="button" className={actionStyle}
+                    title={english ? "Branch from here" : "从这里创建分支"}
+                    onClick={() => void onConversationAction(isUser && !message.backendMessageId ? "through-user" : "through", anchor)}><GitBranch size={14} /></button>
+                )}
                 {onConversationAction && anchor && !message.steering && (isUser ? (
                   <button type="button" disabled={actionsBusy} className={actionStyle}
                     title={english ? "Edit in new branch" : "编辑消息并创建分支"}
@@ -450,9 +455,6 @@ export const MessageRow = React.memo(function MessageRow({
                   <button type="button" disabled={actionsBusy} className={actionStyle}
                     title={english ? "Regenerate in new branch" : "在新分支重新生成"}
                     onClick={() => void onConversationAction("retry", anchor)}><RotateCw size={14} /></button>
-                  <button type="button" disabled={actionsBusy} className={actionStyle}
-                    title={english ? "Branch from here" : "从这里创建分支"}
-                    onClick={() => void onConversationAction("through", anchor)}><GitBranch size={14} /></button>
                   {!nextRole && <button type="button" disabled={actionsBusy} className={actionStyle}
                     title={english ? "Continue" : "继续生成"}
                     onClick={() => void onConversationAction("continue", anchor)}><Play size={14} /></button>}

@@ -88,6 +88,7 @@ import {
 import type { QuotaResponse } from "../types/subscription";
 import {
   extractCompletedToolResults,
+  parseMessageMetadataObject,
   isAccountRunRefusal,
   isNetworkQuotaRefusal,
   isUnexpectedStreamDisconnect,
@@ -119,12 +120,22 @@ import {
 } from "./chat/ChatStatusBanners";
 import { SteeringUnseenNote } from "./chat/SteeringUnseenNote";
 import { ProjectContextInspector } from "./chat/ProjectContextInspector";
-import { createBranch, createNewSession, type ChatSession, type ConversationBranch } from "../lib/chatApi";
+import { createBranch, getConversation, getSessionRecentMessages, type ChatSession } from "../lib/chatApi";
+import { liveThread } from "../lib/threadStream";
+import { inheritModel } from "../lib/modelSelection";
+import { bookKey, changedSession, draftKey, newThread, setExpanded, showThread, takeRequest } from "../stores/threads";
+import { ThreadReferences } from "./chat/ThreadReferences";
+import { referenceMetadata, type References } from "../lib/threadReferences";
+import { PassageDiscussion } from "./chat/PassageDiscussion";
 import type { MessageListProps } from "./chat/messageTypes";
 
 function restoreReferences(references: Record<string, unknown> = {}) {
   const { selected_text, selected_skill_ids, ...metadata } = references;
   delete metadata.chat_upload_names;
+  delete metadata.allow_project_memory_write;
+  delete metadata.history_session_ids;
+  delete metadata.history_query;
+  delete metadata.cross_project_files;
   return {
     selected_text: typeof selected_text === "string" ? selected_text : undefined,
     selected_skill_ids: Array.isArray(selected_skill_ids) ? selected_skill_ids.filter(id => typeof id === "string") : undefined,
@@ -155,10 +166,9 @@ const BACKGROUND_RECONCILE_RETRIES = 3;
 const isLiveRunRefusal = (code: string | null | undefined): boolean =>
   isAccountRunRefusal(code) || code === "ERR_SESSION_BUSY";
 
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-interface ChatPanelProps {}
+interface ChatPanelProps { thread?: ChatSession }
 
-const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
+const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
   const { t, i18n } = useTranslation(["chat", "common", "dashboard", "home", "editor", "versions"]);
   const {
     currentProjectId,
@@ -181,8 +191,19 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const userId = user?.id ?? null;
-  const uploads = useChatUploads(currentProjectId, userId);
-  const { reset: resetUploads, clearSent: clearSentUploads } = uploads;
+  const book = bookKey(userId, currentProjectId);
+  const scope = draftKey(book, thread?.id);
+  const uploads = useChatUploads(currentProjectId, userId, scope);
+  const { clearSent: clearSentUploads } = uploads;
+  const [references, setReferences] = useState<References>(() =>
+    queryClient.getQueryData<References>(["draft-sources", scope]) ?? { sources: [], query: "" },
+  );
+  const changeReferences = useCallback((next: References) => {
+    // Only explicit selections stay with this draft. Grants never migrate to a new turn.
+    queryClient.setQueryData(["draft-sources", scope], next);
+    setReferences(next);
+  }, [queryClient, scope]);
+  const [showSources, setShowSources] = useState(false);
   const pendingUploadIds = useRef<string[]>([]);
   const { isMobile, activePanel, chatFocusRequest, switchToEditor } =
     useMobileLayout();
@@ -262,7 +283,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     (projectId: string, loadedMessages?: Message[]) => Promise<void>
   >(async () => {});
   const sendLockRef = useRef(false);
-  const newChatAfterStopRef = useRef(false);
   const [newChatPending, setNewChatPending] = useState(false);
   const pendingMaterialClearRef = useRef(false);
   const pendingQuoteClearRef = useRef(false);
@@ -294,7 +314,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     [openAIMemory],
   );
 
-  const { draft, saveDraft, clearDraft } = useDraftPersistence(currentProjectId);
+  const { draft, saveDraft, clearDraft } = useDraftPersistence(thread ? scope : currentProjectId);
   useEffect(() => {
     const addCreationPrompt = (event: Event) => {
       const prompt = (event as CustomEvent<{ prompt?: string }>).detail?.prompt;
@@ -378,7 +398,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   const setSuggestionDisplayState = useCallback((
     _state: "loading" | "ready" | "fallback" | ((previous: "loading" | "ready" | "fallback") => "loading" | "ready" | "fallback"),
   ) => {}, []);
-  const requestInitialSuggestions = useCallback(async (_projectId: string, _messages: Message[]) => {}, []);
 
   const progressState = useProjectProgressState(currentProjectIdRef);
   const {
@@ -486,6 +505,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         if (selectedItemRef.current?.id !== fileId) {
           setSelectedItem({ id: fileId, type: typeMap[type] || "draft", title: openTitle });
         }
+        setExpanded(book, false);
         if (isMobile) switchToEditor();
       };
       if (fileType) {
@@ -497,7 +517,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         () => open("draft", title),
       );
     },
-    [currentProjectId, currentProject, setSelectedItem, isMobile, switchToEditor],
+    [book, currentProjectId, currentProject, setSelectedItem, isMobile, switchToEditor],
   );
 
   const streamCallbacks = useMemo(
@@ -559,6 +579,11 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   const onCompleteHandler = useCallback(
     async (completedSegments: MessageSegment[], completionMeta?: StreamCompletionMeta) => {
       window.dispatchEvent(new Event("folio:conversations-changed"));
+      if (currentProjectId && thread?.id) {
+        void getConversation(currentProjectId, thread.id).then(row => {
+          if (row?.id === thread.id) changedSession(book, row);
+        }).catch(() => {});
+      }
       // Every terminal outcome ends here once: this round no longer needs its pending record.
       if (pendingRunTokenRef.current) {
         clearPendingAgentRun(pendingRunTokenRef.current);
@@ -672,6 +697,8 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     [
       clearSuggestionsForUnfinishedRound,
       currentProjectId,
+      book,
+      thread?.id,
       finalizePendingContextClears,
       getStreamItemsSnapshot,
       hydrateAssistantBackendMessage,
@@ -764,7 +791,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     reset,
     backgroundRun,
     attachBackgroundRun,
-    whenStreamClosed,
     isStreaming,
     isThinking,
     error,
@@ -774,6 +800,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     sessionId,
     sendSteeringMessage,
   } = useAgentStream(currentProjectId!, {
+    threadScope: thread ? scope : undefined,
     onStart: () => {
       streamCallbacks.onStart();
       setUnseenSteering(null);
@@ -835,7 +862,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         returnBlockedMessageToInput();
         quotaState.reportQuotaBlockedSend(true);
       }
-      if (isAccountRunRefusal(code) || isNetworkQuotaRefusal(code) || code === "ERR_VALIDATION_ERROR") {
+      if (isLiveRunRefusal(code) || isNetworkQuotaRefusal(code) || code === "ERR_VALIDATION_ERROR") {
         resetPendingContextClears();
         if (!blockedCandidateRef.current?.keepIfBusy && returnBlockedMessageToInput()) {
           lastRetryRequestRef.current = null;
@@ -998,10 +1025,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       streamCallbacks.onWorkflowStopped(data);
     },
     onSessionStarted: (startedSessionId) => {
-      if (pendingUploadIds.current.length) {
-        clearSentUploads(pendingUploadIds.current);
-        pendingUploadIds.current = [];
-      }
+      finalizePendingContextClears();
       blockedCandidateRef.current = null;
       currentAgentSessionIdRef.current = startedSessionId;
       streamCallbacks.onSessionStarted(startedSessionId);
@@ -1103,37 +1127,8 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     hasAnyUnprotectedDeletedDraft,
     () => false,
   );
-  const leaveGuard = useLeaveWhileGenerating(
-    (isStreaming && !isStopping) || unprotectedDeletedDraft,
-  );
+  const leaveGuard = useLeaveWhileGenerating(unprotectedDeletedDraft);
   useQuotaRefreshAfterLeave(isStreaming, currentProjectId ?? null);
-
-  const leaveAfterSavePendingRef = useRef(false);
-  const handleConfirmLeave = () => {
-    const confirmLeave = leaveGuard.confirmLeave;
-    if (!isStreaming || leaveGuard.roundEnded) {
-      confirmLeave();
-      return;
-    }
-    if (leaveAfterSavePendingRef.current) return;
-    // Leaving ends the round, and a dropped connection no longer does that by itself.
-    // Leaving can also unload the whole document (Back to a page outside the app), where
-    // the chat never unmounts: send the stop here, in a request that outlives the page.
-    const editorSaved = flushOpenEditor();
-    if (!editorSaved) {
-      void stop({ keepalive: true });
-      confirmLeave();
-      return;
-    }
-    leaveAfterSavePendingRef.current = true;
-    void editorSaved.then(async (result) => {
-      const keep = keepUnsavedFile(result);
-      if (keep) await stop({ ...keep, keepalive: true });
-      else void stop({ keepalive: true });
-      leaveAfterSavePendingRef.current = false;
-      confirmLeave();
-    });
-  };
 
   const isHistoryLoadBlocked =
     isStreaming || isThinking || history.isCreatingSession || newChatPending;
@@ -1152,7 +1147,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       loadEarlierMessages({
         isHistoryLoadBlockedRef,
         sendLockRef,
-        newChatAfterStopRef,
         messagesScrollContainerRef,
         shouldAutoScrollRef,
       }),
@@ -1185,7 +1179,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     void refreshNextStep(currentProjectId);
 
     void (async () => {
-      const loadedMessages = await loadChatHistory(currentProjectId);
+      const loadedMessages = await loadChatHistory(currentProjectId, false, thread);
       if (loadedMessages === null) return;
       // A round may still be running on the server (this tab was reloaded mid-round).
       void resumeRunningRoundRef.current(currentProjectId, loadedMessages);
@@ -1199,6 +1193,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   }, [
     currentProjectId,
     lastLoadedProjectRef,
+    thread,
     loadChatHistory,
     invalidateInFlightSuggestions,
     refreshNextStep,
@@ -1224,7 +1219,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       if (
         sendLockRef.current ||
         isStreaming ||
-        newChatAfterStopRef.current ||
+        (thread && liveThread(scope)) ||
         creatingSessionRef.current !== null ||
         sessionRecoveryBlockedRef.current
       ) {
@@ -1284,12 +1279,14 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         setLastRetryMeta({ projectId: currentProjectId, entry: request.metadata?.entry });
       }
       const runToken = startStream(request);
+      window.dispatchEvent(new Event("folio:conversations-changed"));
       if (typeof runToken === "string" && userId && currentProjectId) {
         // The author's message reaches the chat history only when the round ends; keep it
         // here so a reload mid-round can still show what started the running round.
-        displacedPendingRunRef.current = readPendingAgentRun();
+        displacedPendingRunRef.current = readPendingAgentRun(scope);
         pendingRunTokenRef.current = runToken;
         writePendingAgentRun({
+          scope,
           userId,
           projectId: currentProjectId,
           token: runToken,
@@ -1314,6 +1311,8 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       setIsLoadingMoreHistory,
       startStream,
       uploads.items,
+      thread,
+      scope,
       userId,
     ],
   );
@@ -1326,15 +1325,30 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
    */
   const resumeRunningRound = async (projectId: string, loadedMessages?: Message[]) => {
     const checkSeq = ++resumeCheckSeqRef.current;
-    const afterRefusal = loadedMessages === undefined;
-    const sessionAtRefusal = currentAgentSessionIdRef.current;
-    const status = await fetchAgentRunStatus();
-    if (checkSeq !== resumeCheckSeqRef.current || currentProjectIdRef.current !== projectId) return;
-    // Unknown (network error, 5xx): nothing to show, and the record may still be needed.
-    if (!status) return;
+    const expectedId = currentAgentSessionIdRef.current;
+    if (loadedMessages && expectedId) {
+      const pending = takeRequest(book, expectedId);
+      if (pending) {
+        startRound({ ...pending, session_id: expectedId }, { userBubble: true });
+        return;
+      }
+      const live = liveThread(scope);
+      if (live && live.session === expectedId && live.project === projectId) {
+        pendingRunTokenRef.current = live.token;
+        setMessages([...loadedMessages, {
+          id: "pending-" + live.token, role: "user", content: live.message,
+          timestamp: new Date(readPendingAgentRun(scope)?.startedAt || Date.now()),
+        }]);
+        startStream({ message: live.message, session_id: expectedId }, live.token);
+        return;
+      }
+    }
+    const status = await fetchAgentRunStatus({ projectId, sessionId: expectedId });
+    if (checkSeq !== resumeCheckSeqRef.current || currentProjectIdRef.current !== projectId ||
+        currentAgentSessionIdRef.current !== expectedId || !status || isStreamingRef.current || sendLockRef.current) return;
 
     const run = status.state === "running" ? status.run : null;
-    const record = readPendingAgentRun();
+    const record = readPendingAgentRun(scope);
     const recordIsStale =
       record !== null &&
       (status.state === "idle" ||
@@ -1343,15 +1357,10 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     if (record && recordIsStale) clearPendingAgentRun(record.token);
 
     if (!run || run.project_id !== projectId) return;
-    // A send from a newer conversation was refused because an earlier one is still wrapping
-    // up: following that round here would pull this panel back into the earlier conversation.
-    if (afterRefusal && sessionAtRefusal && run.session_id && run.session_id !== sessionAtRefusal) {
-      return;
-    }
+    if (!expectedId || run.session_id !== expectedId) return;
     if (
       isStreamingRef.current ||
       sendLockRef.current ||
-      newChatAfterStopRef.current ||
       creatingSessionRef.current !== null ||
       sessionRecoveryBlockedRef.current
     ) {
@@ -1408,7 +1417,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   });
 
   const handleSendMessage = useCallback(
-    async (
+    (
       message: string,
       selectedSkillIds?: string[],
       extraMetadata?: Record<string, unknown>,
@@ -1418,13 +1427,16 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         !message.trim() ||
         isStreaming ||
         sendLockRef.current ||
-        newChatAfterStopRef.current ||
         creatingSessionRef.current !== null ||
         sessionRecoveryBlockedRef.current
       ) {
         return false;
       }
 
+      if (thread && liveThread(scope)) {
+        toast.info("上一轮正在收尾");
+        return false;
+      }
       if (!keepComposer) clearDraft();
       const sentFileIds = keepComposer ? [] : attachedFileIds;
       const sentLibraryMaterials = keepComposer ? [] : attachedLibraryMaterials;
@@ -1461,6 +1473,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
                 }))
               : undefined,
           ...requestMetadata,
+          ...(!keepComposer ? referenceMetadata(references) : {}),
         },
       };
 
@@ -1477,9 +1490,15 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         quote_count: sentQuotes.length,
       });
 
-      return startRound(request, { userBubble: true });
+      const sent = startRound(request, { userBubble: true });
+      if (sent && !keepComposer) changeReferences({ sources: [], query: "" });
+      return sent;
     },
     [
+      references,
+      changeReferences,
+      thread,
+      scope,
       attachedFileIds,
       attachedLibraryMaterials,
       clearDraft,
@@ -1503,51 +1522,16 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   useEffect(() => {
     return () => {
       setIsChatStreaming?.(false);
+      const file = streamingFileIdRef.current;
+      if (file) finishFileStreaming?.(file);
+      setAiEditingFileId?.(null);
     };
-  }, [setIsChatStreaming]);
-
-  const { runNewSession, setCurrentSessionTitle } = history;
-  const { setQuotaRefund } = quotaState;
-  const handleNewSession = useCallback((create?: () => Promise<ChatSession>) => {
-    cancelPendingDisconnectReconcile();
-    return runNewSession({
-      projectId: currentProjectId,
-      create,
-      setStarterProjectId,
-      resetSuggestionsForNewRound,
-      resetPendingContextClears: () => {
-        resetUploads();
-        resetPendingContextClears();
-      },
-      resetScrollState,
-      clearStreamItems,
-      clearMatchedSkills: () => setMatchedSkills([]),
-      resetStream: reset,
-      clearQuotaAndStop: () => {
-        setQuotaRefund(null);
-        setUserStop(null);
-      },
-      requestInitialSuggestions,
-    });
-  }, [cancelPendingDisconnectReconcile, runNewSession, currentProjectId, setStarterProjectId, resetUploads,
-    resetSuggestionsForNewRound, resetPendingContextClears, resetScrollState, clearStreamItems,
-    setMatchedSkills, reset, setQuotaRefund, setUserStop, requestInitialSuggestions]);
-
-  useEffect(() => {
-    const rename = (event: Event) => {
-      const session = (event as CustomEvent<ChatSession>).detail;
-      if (session.project_id === currentProjectId && session.id === currentAgentSessionIdRef.current) {
-        setCurrentSessionTitle(session.title);
-      }
-    };
-    window.addEventListener("folio:renamed", rename);
-    return () => window.removeEventListener("folio:renamed", rename);
-  }, [currentProjectId, setCurrentSessionTitle]);
+  }, [setIsChatStreaming, finishFileStreaming, setAiEditingFileId]);
 
   const conversationAction = useCallback<NonNullable<MessageListProps["onConversationAction"]>>(
     async (action, anchor, edited) => {
       const sourceId = currentAgentSessionIdRef.current;
-      if (!currentProjectId || !sourceId || sendLockRef.current || isHistoryLoadBlockedRef.current ||
+      if (!currentProjectId || !sourceId || sendLockRef.current ||
           creatingSessionRef.current !== null || sessionRecoveryBlockedRef.current) return false;
       const english = i18n?.language?.startsWith("en");
       if (action === "continue") {
@@ -1556,19 +1540,31 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       }
       const label = english ? "Branch" : "分支";
       const title = `${label} · ${history.currentSessionTitle || edited || new Date().toLocaleString()}`.slice(0, 120);
-      let branch: ConversationBranch | undefined;
-      const id = await handleNewSession(async () => {
-        branch = await createBranch(currentProjectId, sourceId, anchor, action === "through" ? "through" : "retry", title);
-        return branch.session;
-      });
-      if (!id || currentProjectIdRef.current !== currentProjectId || currentAgentSessionIdRef.current !== id) return false;
-      if (action === "through") return true;
-      const message = edited || branch?.question;
-      if (!message) return false;
-      return startRound({ message, session_id: id, ...restoreReferences(branch?.references) }, { userBubble: true });
+      try {
+        let messageId = anchor;
+        if (action === "through-user") {
+          // Optimistic bubbles only have the following assistant's ID until reloaded.
+          const before = await getSessionRecentMessages(currentProjectId, sourceId, 50, { beforeId: anchor });
+          const question = before.reverse().find(row => row.role === "user" && parseMessageMetadataObject(row.metadata)?.kind !== "steering");
+          if (!question) throw new Error("Original question unavailable");
+          messageId = question.id;
+        }
+        const through = action === "through" || action === "through-user";
+        const branch = await createBranch(currentProjectId, sourceId, messageId, through ? "through" : "retry", title);
+        if (currentProjectIdRef.current !== currentProjectId) return false;
+        inheritModel(queryClient, sourceId, branch.session.id);
+        const message = edited || branch.question;
+        showThread(book, branch.session, !through && message
+          ? { message, ...restoreReferences(branch.references) } : undefined);
+        window.dispatchEvent(new Event("folio:conversations-changed"));
+        return true;
+      } catch {
+        toast.error("创建分支失败，请重新打开原对话后重试");
+        return false;
+      }
     },
     [currentProjectId, i18n?.language, history.currentSessionTitle, creatingSessionRef, sessionRecoveryBlockedRef,
-      handleSendMessage, handleNewSession, startRound],
+      handleSendMessage, queryClient, book],
   );
 
   // Handle one-shot structured UI actions dispatched from the editor (e.g. 去AI味).
@@ -1587,9 +1583,8 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     if (pendingAgentUiAction.action !== "natural_polish" && pendingAgentUiAction.action !== "selection_prompt") return;
 
     if (
-      isStreaming ||
+      (isStreaming && pendingAgentUiAction.action !== "selection_prompt") ||
       sendLockRef.current ||
-      newChatAfterStopRef.current ||
       creatingSessionRef.current !== null ||
       sessionRecoveryBlockedRef.current
     ) {
@@ -1632,17 +1627,13 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     if (pendingAgentUiAction.action === "selection_prompt") {
       const label = i18n?.language?.startsWith("en") ? "Passage" : "选段";
       const discussionTitle = `${label} · ${title || userMessage} · ${pendingAgentUiAction.selectedText?.slice(0, 24) || ""}`.slice(0, 120);
-      void handleNewSession(() => createNewSession(currentProjectId, discussionTitle)).then(id => {
-        if (id && currentProjectIdRef.current === currentProjectId && currentAgentSessionIdRef.current === id) {
-          startRound({ ...request, session_id: id }, { userBubble: true });
-        }
-      });
+      void newThread(book, request, discussionTitle);
       return;
     }
     startRound({ ...request, session_id: currentAgentSessionIdRef.current ?? undefined }, { userBubble: true });
   }, [
     i18n?.language,
-    handleNewSession,
+    book,
     pendingAgentUiAction,
     currentProjectId,
     consumeAgentUiAction,
@@ -1653,66 +1644,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     startRound,
   ]);
 
-  useEffect(() => {
-    const openSession = (event: Event) => {
-      const detail = (event as CustomEvent<{
-        projectId?: string;
-        sessionId?: string;
-        title?: string;
-      }>).detail;
-      if (
-        detail?.projectId !== currentProjectId ||
-        !detail.sessionId ||
-        creatingSessionRef.current !== null ||
-        !currentProjectId ||
-        isStreaming ||
-        isThinking ||
-        newChatPending
-      ) {
-        if (detail?.projectId === currentProjectId && (isStreaming || isThinking || newChatPending)) {
-          toast.info(t("chat:panel.waitBeforeSwitch", { defaultValue: "当前对话正在生成，完成后再切换。" }));
-        }
-        return;
-      }
-
-      cancelPendingDisconnectReconcile();
-      resetUploads();
-      clearMaterials();
-      clearQuotes();
-      resetPendingContextClears();
-      clearStreamItems();
-      reset();
-      resetScrollState();
-      setQuotaRefund(null);
-      setUserStop(null);
-      void loadChatHistory(currentProjectId, false, {
-        id: detail.sessionId,
-        title: detail.title ?? "",
-      });
-    };
-
-    window.addEventListener("folio:open-session", openSession);
-    return () => window.removeEventListener("folio:open-session", openSession);
-  }, [
-    cancelPendingDisconnectReconcile,
-    resetUploads,
-    clearMaterials,
-    clearQuotes,
-    clearStreamItems,
-    creatingSessionRef,
-    currentProjectId,
-    loadChatHistory,
-    isStreaming,
-    isThinking,
-    newChatPending,
-    setQuotaRefund,
-    setUserStop,
-    reset,
-    resetPendingContextClears,
-    resetScrollState,
-    t,
-  ]);
-
   const resendLastRound = useCallback(() => {
     const last = lastRetryRequestRef.current;
     if (!last || last.projectId !== currentProjectId) return;
@@ -1721,7 +1652,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       entry: "resend_after_stop",
     });
     startRound(
-      { ...last.request, metadata: { ...last.request.metadata, resent_after_stop: true } },
+      { ...last.request, metadata: { ...restoreReferences(last.request.metadata).metadata, resent_after_stop: true } },
       { userBubble: true, keepIfBusy: true },
     );
   }, [currentProjectId, startRound]);
@@ -1737,7 +1668,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       return;
     }
     const started = startRound(
-      { ...lastRequest.request, metadata: { ...lastRequest.request.metadata, retry_unanswered: true } },
+      { ...lastRequest.request, metadata: { ...restoreReferences(lastRequest.request.metadata).metadata, retry_unanswered: true } },
       { userBubble: false },
     );
     if (started) {
@@ -1810,7 +1741,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     setSteerFallback(null);
     const { projectId, message, stopped } = steerFallback;
     if (currentProjectIdRef.current !== projectId) {
-      if (appendDraftForProject(projectId, message)) {
+      if (appendDraftForProject(thread ? scope : projectId, message)) {
         toast.success(t("chat:input.steerReturnedToInput"));
       } else {
         toast.error(t("chat:input.steerFailed"));
@@ -1824,10 +1755,8 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       toast.success(t("chat:input.steerReturnedToInput"));
       return;
     }
-    void handleSendMessage(message, undefined, undefined, { keepComposer: true }).then((sent) => {
-      if (!sent) backToInput();
-    });
-  }, [steerFallback, isStreaming, handleSendMessage, saveDraft, draft, t]);
+    if (!handleSendMessage(message, undefined, undefined, { keepComposer: true })) backToInput();
+  }, [steerFallback, isStreaming, handleSendMessage, saveDraft, draft, t, scope, thread]);
 
   // 模型没看到的补充：只放回输入框末尾，由作者决定是否再发（不自动发送、不计额）。
   const returnSteeringToInput = useCallback(
@@ -1874,7 +1803,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     setSteerFallback((pending) =>
       pending && !pending.stopped ? { ...pending, stopped: true } : pending,
     );
-    const editorSaved = flushOpenEditor();
+    const editorSaved = flushOpenEditor(180);
     if (!editorSaved) return stop();
     stopAfterSavePendingRef.current = true;
     return editorSaved.then((result) => {
@@ -1885,47 +1814,25 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   const handleCancel = () => {
     void stopRound();
   };
-
-  const [newChatConfirmOpen, setNewChatConfirmOpen] = useState(false);
-  const { isMounted: isLeaveDialogMounted } = useAnimatedPresence(leaveGuard.leavePending, 180);
-  const { isMounted: isNewChatConfirmMounted } = useAnimatedPresence(newChatConfirmOpen, 180);
-  const handleNewSessionRef = useRef(handleNewSession);
   useEffect(() => {
-    handleNewSessionRef.current = handleNewSession;
+    if (!isStreaming || isStopping) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
+          document.querySelector('[role="dialog"], [role="menu"]')) return;
+      if (scroll.chatPanelRef.current?.contains(event.target as Node)) {
+        event.preventDefault();
+        handleCancel();
+      }
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
   });
 
-  const startNewChatAfterRound = async (stopFirst: boolean) => {
-    const projectId = currentProjectId;
-    if (!projectId || newChatAfterStopRef.current) return;
-    newChatAfterStopRef.current = true;
-    setNewChatPending(true);
-    try {
-      if (stopFirst) await stopRound();
-      await whenStreamClosed();
-    } finally {
-      newChatAfterStopRef.current = false;
-      setNewChatPending(false);
-    }
-    if (currentProjectIdRef.current !== projectId) return;
-    await handleNewSessionRef.current();
-  };
-
+  const { isMounted: isLeaveDialogMounted } = useAnimatedPresence(leaveGuard.leavePending, 180);
   const requestNewChat = () => {
-    if (newChatAfterStopRef.current || history.creatingSessionRef.current !== null) return;
-    if (!isStreaming) {
-      void handleNewSession();
-      return;
-    }
-    if (isStopping) {
-      void startNewChatAfterRound(false);
-      return;
-    }
-    setNewChatConfirmOpen(true);
-  };
-
-  const confirmNewChat = () => {
-    setNewChatConfirmOpen(false);
-    void startNewChatAfterRound(isStreaming && !isStopping);
+    if (newChatPending) return;
+    setNewChatPending(true);
+    void newThread(book).finally(() => setNewChatPending(false));
   };
 
   const leaveConfirmation = isLeaveDialogMounted ? (
@@ -1937,7 +1844,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         producedOutput={roundProgressRef.current.producedOutput}
         showDailyCount={quotaState.showDailyCount}
         onStay={leaveGuard.cancelLeave}
-        onLeave={handleConfirmLeave}
+        onLeave={leaveGuard.confirmLeave}
       />
     </Suspense>
   ) : null;
@@ -1987,12 +1894,16 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         isCreatingSession={history.isCreatingSession}
         newChatPending={newChatPending}
         isAlreadyEmptyNewChat={isAlreadyEmptyNewChat}
-        sessionTitle={history.currentSessionTitle}
+        sessionTitle={thread?.title ?? history.currentSessionTitle}
+        book={book}
+        discussion={<PassageDiscussion book={book} thread={thread} feed={scroll.messagesScrollContainerRef} />}
+        onSources={() => setShowSources(true)}
         onInspectContext={() => setShowProjectContext(true)}
         onOpenAIMemory={() => openAIMemory()}
         onRequestNewChat={requestNewChat}
       />
 
+      {showSources && <ThreadReferences writable={thread?.kind === "normal"} session={thread?.id} value={references} onChange={changeReferences} onClose={() => setShowSources(false)} />}
       {/* Messages - scrollable area */}
       <div className="relative flex-1 min-h-0 flex flex-col">
         <div
@@ -2005,7 +1916,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
               <SessionRecoveryAlert
                 isLoadingHistory={history.isLoadingHistory}
                 onRetry={() => {
-                  if (currentProjectId) void history.loadChatHistory(currentProjectId, true);
+                  if (currentProjectId) void history.loadChatHistory(currentProjectId, !thread, thread);
                 }}
               />
             )}
@@ -2169,9 +2080,13 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         <div
           className={`mx-auto w-full max-w-[52rem] ${isMobile ? "px-2 py-2" : `px-3 py-2 ${scroll.inputPanelHeight !== null ? "flex-1 min-h-0" : ""}`}`}
         >
+          {(references.memory || references.sources.length > 0) && <div className="fy-source-chips">
+            <button onClick={() => setShowSources(true)}>{references.memory && "可更新记忆 "}{references.sources.length > 0 && `本轮引用 · ${references.sources.length}`}</button>
+            <button onClick={() => changeReferences({ sources: [], query: "" })}>清除</button>
+          </div>}
           <MessageInput
             uploads={uploads}
-            modelSessionId={currentAgentSessionIdRef.current ?? sessionId}
+            modelSessionId={thread?.id ?? currentAgentSessionIdRef.current ?? sessionId}
             projectId={currentProjectId}
             focusRequest={!isMobile || activePanel === "chat" ? chatFocusRequest : 0}
             onSend={handleSendMessage}
@@ -2186,10 +2101,10 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
               history.sessionRecoveryError === currentProjectId
             }
             onBlockedSend={undefined}
-            onCancel={isStreaming || newChatPending ? handleCancel : undefined}
-            isStopping={isStopping || newChatPending}
+            onCancel={isStreaming ? handleCancel : undefined}
+            isStopping={isStopping}
             onSteer={handleSteer}
-            canSteer={isStreaming && !!sessionId}
+            canSteer={isStreaming && !isStopping && !!sessionId}
             placeholder={isStreaming || isThinking || newChatPending ? t("chat:input.placeholderWhileProcessing") : undefined}
             hideSuggestions
             layout={!isMobile && scroll.inputPanelHeight !== null ? "fill" : "auto"}
@@ -2217,20 +2132,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       />
 
       {leaveConfirmation}
-
-      {isNewChatConfirmMounted && (
-        <Suspense fallback={null}>
-          <LeaveWhileGeneratingDialog
-            intent="newChat"
-            open={newChatConfirmOpen}
-            roundEnded={newChatConfirmOpen && !isStreaming}
-            producedOutput={roundProgressRef.current.producedOutput}
-            showDailyCount={quotaState.showDailyCount}
-            onStay={() => setNewChatConfirmOpen(false)}
-            onLeave={confirmNewChat}
-          />
-        </Suspense>
-      )}
 
       {showAIMemory && currentProjectId && (
         <Suspense fallback={null}>

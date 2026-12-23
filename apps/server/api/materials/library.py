@@ -27,6 +27,7 @@ from models.material_models import (
     Character,
     CharacterRelationship,
     GoldenFinger,
+    IndexedMaterialSource,
     IngestionJob,
     Novel,
     Plot,
@@ -259,6 +260,26 @@ def get_material_detail(
 
 
 # ==================== Tree Endpoints ====================
+
+@router.get("/{novel_id}/original")
+def get_material_original(
+    novel_id: int,
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+):
+    novel = _get_novel_or_404(session, novel_id, current_user.id)
+    original = session.get(IndexedMaterialSource, novel.id)
+    if not original:
+        raise APIException(error_code=ErrorCode.FILE_NOT_FOUND, status_code=404)
+    filename = quote(novel.title + ".txt", safe="")
+    return Response(
+        content=original.payload, media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
 
 @router.get("/{novel_id}/tree")
 def get_material_tree(

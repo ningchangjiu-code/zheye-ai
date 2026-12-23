@@ -86,12 +86,13 @@ function MaterialDetailContent({ novelId }: { novelId?: string }) {
           if (isMobile && state.showMobileContent) state.handleMobileBack();
           else navigate("/dashboard/materials");
         }}
-        onExport={() => void state.handleExport()}
+        onExport={(original) => void state.handleExport(original)}
       />
 
       <MaterialStatusBanner
         material={state.material}
         canRetry={state.canRetry}
+        chapterOnly={state.chapterOnly}
         isRetrying={state.isRetrying}
         isMobile={isMobile}
         onRetry={() => void state.handleRetry()}

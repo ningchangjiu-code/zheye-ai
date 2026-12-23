@@ -9,8 +9,8 @@ import type {
 import { api, ApiError, authenticatedFetch, readApiError } from "../apiClient";
 import { isFileTitleTooLong } from "../fileTitle";
 import { captureException, trackEvent } from "../analytics";
+import { MAX_TEXT_UPLOAD, prepareUpload, RESUMABLE_THRESHOLD, type UploadProgress } from "../resumableUpload";
 
-const MATERIAL_UPLOAD_MAX_BYTES = 2_000_000; // 2MB
 const MATERIAL_UPLOAD_EXTENSIONS = [".txt", ".md"] as const;
 
 // Autosave fires after every typing pause; one file_saved per file per
@@ -230,9 +230,9 @@ export const fileApi = {
 
   /**
    * Upload a .txt / .md file as a material (snippet), read as plain text.
-   * Constraints: .txt / .md only, max 2MB and 200,000 characters.
+   * Constraints: .txt / .md only, max 20 MiB and 10 million characters.
    */
-  upload: async (projectId: string, file: globalThis.File): Promise<File> => {
+  upload: async (projectId: string, file: globalThis.File, onProgress?: (p: UploadProgress) => void): Promise<File> => {
     const normalizedName = file.name.trim().toLowerCase();
     const fileExtension = MATERIAL_UPLOAD_EXTENSIONS.find((ext) => normalizedName.endsWith(ext));
     if (!fileExtension) {
@@ -243,7 +243,7 @@ export const fileApi = {
       });
       throw new ApiError(400, "ERR_FILE_TYPE_INVALID");
     }
-    if (file.size > MATERIAL_UPLOAD_MAX_BYTES) {
+    if (file.size > MAX_TEXT_UPLOAD) {
       trackEvent("material_upload_failed", {
         project_id: projectId,
         reason: "file_too_large",
@@ -252,8 +252,10 @@ export const fileApi = {
       throw new ApiError(400, "ERR_FILE_TOO_LARGE");
     }
 
-    const formData = new FormData();
-    formData.append("file", file);
+    const formData = file.size >= RESUMABLE_THRESHOLD
+      ? await prepareUpload(file, `snippet:${projectId}`, onProgress)
+      : new FormData();
+    if (file.size < RESUMABLE_THRESHOLD) formData.append("file", file);
 
     const response = await authenticatedFetch(
       `/api/v1/projects/${projectId}/files/upload`,
@@ -297,10 +299,12 @@ export const fileApi = {
     projectId: string,
     file: globalThis.File,
     parentId?: string,
-    options?: { includeContent?: boolean },
+    options?: { includeContent?: boolean; onProgress?: (p: UploadProgress) => void },
   ): Promise<{ files: File[]; total: number; errors: string[] }> => {
-    const formData = new FormData();
-    formData.append("files", file);
+    const formData = file.size >= RESUMABLE_THRESHOLD
+      ? await prepareUpload(file, `draft:${projectId}:${parentId ?? ""}`, options?.onProgress, undefined, "files")
+      : new FormData();
+    if (file.size < RESUMABLE_THRESHOLD) formData.append("files", file);
     if (parentId) {
       formData.append("parent_id", parentId);
     }

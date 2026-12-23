@@ -22,6 +22,7 @@ from agent.constants import coerce_bool
 from agent.tools.permissions import (
     ForbiddenError,
     NotFoundError,
+    changed_during_turn,
     check_file_access_in_tool_context,
     check_project_ownership,
 )
@@ -1527,6 +1528,11 @@ class FileEditor:
         # 不在旧正文上做近似匹配，否则作者刚改的字可能被模型的旧写法覆盖。快照在锁内取：
         # 本请求里先拿到锁的那次写入已经把快照更新成它写下的正文，不会误判成别人改的。
         read_snapshot = read_snapshot_fn() if read_snapshot_fn is not None else None
+        if read_snapshot is None and changed_during_turn(file, self.request_context):
+            raise EditFileError(
+                "本轮期间文件已改变，请先用 read_files 核对最新正文后再编辑。",
+                error_type=EDIT_ERROR_STALE_CONTENT, file_id=file.id,
+            )
         if read_snapshot is not None and read_snapshot != old_content:
             raise StaleContentError(
                 read_snapshot,
@@ -2581,10 +2587,14 @@ class FileEditor:
                 self.session, file, self.user_id, request_context=self.request_context
             )
             old_content = file.content or ""
-            if read_snapshot_lookup is not None:
-                snap = read_snapshot_lookup(file.id)
-                if snap is not None and snap != old_content:
-                    raise StaleContentError(snap, old_content)
+            snap = read_snapshot_lookup(file.id) if read_snapshot_lookup is not None else None
+            if snap is None and changed_during_turn(file, self.request_context):
+                raise EditFileError(
+                    "文件在本轮期间发生变更，已跳过批量替换。",
+                    error_type=EDIT_ERROR_STALE_CONTENT, file_id=file.id,
+                )
+            if snap is not None and snap != old_content:
+                raise StaleContentError(snap, old_content)
             effective_old, effective_new, marker_stripped = _resolve_batch_replace_texts(
                 old_content, old_text, new_text
             )

@@ -49,6 +49,10 @@ vi.mock('../ResourceExplorer', () => ({
   ResourceExplorer: ({ view }: { view: string }) => <div data-testid={`resource-explorer-${view}`}>{view}</div>,
 }));
 
+vi.mock('../../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'user-1' } }) }));
+vi.mock('../../chat/ThreadActivity', () => ({ ThreadActivity: () => null }));
+
+import { bookKey, useWorkspaces } from '../../../stores/threads';
 import { Sidebar } from '../Sidebar';
 
 describe('Sidebar', () => {
@@ -84,22 +88,18 @@ describe('Sidebar', () => {
   it('loads real conversation history and opens the selected session', async () => {
     mocks.activeTab = 'conversations';
     const chatEvent = vi.fn();
-    const sessionEvent = vi.fn();
+    const book = bookKey('user-1', 'project-1');
+    useWorkspaces.setState({ [book]: { owner: 'user-1', project: 'project-1', tabs: [], full: false } });
     window.addEventListener('folio:chat', chatEvent);
-    window.addEventListener('folio:open-session', sessionEvent);
     render(<Sidebar />);
 
-    const conversation = await screen.findByRole('button', { name: /关于雨夜的讨论/ });
-    expect(mocks.getChatSessions).toHaveBeenCalledWith('project-1', 50, 0, expect.any(AbortSignal));
+    const conversation = await screen.findByRole('button', { name: /^关于雨夜的讨论/ });
+    expect(mocks.getChatSessions).toHaveBeenCalledWith('project-1', 50, 0, expect.any(AbortSignal), '', 'active');
     fireEvent.click(conversation);
 
-    await waitFor(() => expect(sessionEvent).toHaveBeenCalledTimes(1));
-    expect(sessionEvent.mock.calls[0][0]).toMatchObject({
-      detail: { projectId: 'project-1', sessionId: 'session-1', title: '关于雨夜的讨论' },
-    });
+    await waitFor(() => expect(useWorkspaces.getState()[book].active?.id).toBe('session-1'));
     expect(chatEvent).toHaveBeenCalledTimes(1);
     window.removeEventListener('folio:chat', chatEvent);
-    window.removeEventListener('folio:open-session', sessionEvent);
   });
 
   it('reports an empty conversation list from the API response', async () => {

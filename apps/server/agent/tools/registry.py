@@ -30,11 +30,18 @@ LOOP_TOOL_NAMES: list[str] = [
 
 # Name -> MCP handler
 TOOL_FUNCTIONS: dict[str, Any] = dict(MCP_TOOL_HANDLERS)
+DISCUSSION_TOOLS = frozenset({"read_files", "search_files", "load_skill", "read_skill_resource"})
 
 
-def get_exposed_tools() -> list[dict[str, Any]]:
+def get_exposed_tools(*, project_read_only: bool = False, allow_project_memory_write: bool = True) -> list[dict[str, Any]]:
     """The tool list the loop agent sees in its requests."""
-    return [TOOL_SCHEMAS[name] for name in LOOP_TOOL_NAMES if name in TOOL_SCHEMAS]
+    return [
+        TOOL_SCHEMAS[name]
+        for name in LOOP_TOOL_NAMES
+        if name in TOOL_SCHEMAS
+        and (not project_read_only or name in DISCUSSION_TOOLS)
+        and (allow_project_memory_write or name != "update_project")
+    ]
 
 
 def validate_registry_alignment() -> dict[str, list[str]]:

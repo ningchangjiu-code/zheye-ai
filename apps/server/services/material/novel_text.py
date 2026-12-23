@@ -755,6 +755,7 @@ def split_novel_text(
     text: str,
     min_chapter_length: int = MIN_CHAPTER_LENGTH,
     *,
+    allow_unheaded_sections: bool = False,
     max_chapter_characters: int = MAX_CHAPTER_CHARACTERS,
     target_subchapter_characters: int = TARGET_SUBCHAPTER_CHARACTERS,
 ) -> list[dict[str, Any]]:
@@ -768,7 +769,8 @@ def split_novel_text(
     - Text before the first heading becomes a prologue chapter when it is long
       enough; a text without any heading becomes a single chapter (``全文``) when
       its length is within ``[min_chapter_length, SINGLE_PIECE_MAX_CHARACTERS]``
-      and otherwise yields no chapters.
+      and otherwise yields no chapters unless the reader opts into automatic
+      sections for a long text without recognized headings.
     - Chapters shorter than ``min_chapter_length`` are merged into the previous
       chapter (or the next one when they come first) instead of being dropped.
     - Chapters longer than ``max_chapter_characters`` are split into balanced
@@ -776,6 +778,13 @@ def split_novel_text(
       monotonic ``chapter_number``s.
     """
     chapters = _split_lines(_normalized_lines(text), min_chapter_length)
+    if not chapters and allow_unheaded_sections and len(text.strip()) > SINGLE_PIECE_MAX_CHARACTERS:
+        chapters = [{
+            "chapter_number": 1,
+            "title": SINGLE_PIECE_TITLE,
+            "original_title_line": "",
+            "content": text.replace("\r\n", "\n").replace("\r", "\n").strip(),
+        }]
     for chapter in chapters:
         chapter.pop("start_line", None)
     return _split_oversized_chapters(

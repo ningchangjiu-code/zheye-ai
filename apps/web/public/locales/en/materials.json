@@ -1,4 +1,14 @@
 {
+  "chapterOnly": {
+    "formats": "TXT files up to 20 MB, 4,000,000 characters and 3,000 chapters. Long texts without headings are split into sections.",
+    "subtitle": "Upload TXT files to read by chapter and download the original. AI analysis is offline.",
+    "upload": "Upload and split into chapters",
+    "indexed": "Chapters ready",
+    "download": "Download original",
+    "offline": "Open a chapter to read the original. AI analysis will be available when the service connects.",
+    "ready": "Open a chapter to read the original.",
+    "start": "Start AI analysis"
+  },
   "title": "Materials",
   "description": "Upload reference novels and pull out chapter summaries, characters, and worldbuilding",
   "teaserTitle": "Upload reference novels and instantly extract chapter summaries, characters, and worldbuilding",
@@ -40,10 +50,13 @@
     "failed": "Failed"
   },
   "uploadModal": {
+    "pause": "Pause upload",
+    "resume": "Resume upload",
+    "paused": "Paused at {{percent}}%. Select the same file within 24 hours to resume.",
     "title": "Upload Novel",
     "selectFile": "Select File",
     "clickToSelect": "Click to select file",
-    "supportedFormats": ".txt only, up to 20MB and 500,000 characters (chapter headings for long novels, or single-piece short stories up to 30,000 characters)",
+    "supportedFormats": "TXT files up to 20 MB, 4,000,000 characters and 3,000 chapters. Chapter headings are required above 30,000 characters.",
     "trialSupportedFormats": ".txt only, up to 20MB (chaptered novels or single-piece short stories); the first {{chapters}} chapters must total no more than {{characters}} characters",
     "titleLabel": "Novel title",
     "titlePlaceholder": "Leave blank to use the file name",
@@ -54,8 +67,8 @@
       "invalidType": "Only .txt files are supported",
       "tooLarge": "The file is over 20MB. Split it and upload again.",
       "trialTooLarge": "The file is over 20MB. The free trial only breaks down the first {{chapters}} chapters, so you can keep just those and upload again.",
-      "tooManyCharacters": "The text is over 500,000 characters. Split it and upload again.",
-      "tooManyCharactersCounted": "This book has about {{chars}} characters, over the 500,000-character limit. Split it and upload again.",
+      "tooManyCharacters": "The text is over 4,000,000 characters. Split it and upload again.",
+      "tooManyCharactersCounted": "This book has about {{chars}} characters, over the 4,000,000-character limit. Split it and upload again.",
       "trialTooManyCharacters": "The first {{chapters}} chapters have about {{chars}} characters, over the free trial's limit of {{limit}}. Shorten them and upload again, or upgrade to Pro."
     }
   },
@@ -239,12 +252,12 @@
   },
   "trialStart": "Try the first {{chapters}} chapters free",
   "trialUploadNote": "The free trial is once per account. A successful submission uses it, and a later failure or deleting the book does not restore it. Upload the whole book; only the first {{chapters}} chapters are broken down, up to {{characters}} characters in total.",
-  "trialUsedBanner": "You've used your free trial (once per account, first {{chapters}} chapters only). With Pro you can break down more reference novels every month, up to 500,000 characters each.",
+  "trialUsedBanner": "You've used your free trial (once per account, first {{chapters}} chapters only). With Pro you can break down more reference novels every month, up to 4,000,000 characters each.",
   "trialSelectionCut": "This book has {{total}} chapters. The free trial breaks down only the first {{chapters}}; the last {{rest}} are skipped.",
   "trialSelectionAll": "This book has {{total}} chapters; all of them will be broken down.",
   "trialBookNote": "Free trial: first {{chapters}} of {{total}} chapters",
   "trialUsedEmptyTitle": "You've used the free trial",
-  "trialUsedEmptyBody": "With Pro you can break down reference novels every month, up to 500,000 characters each, and cite their characters, settings and chapter summaries while you write.",
+  "trialUsedEmptyBody": "With Pro you can break down reference novels every month, up to 4,000,000 characters each, and cite their characters, settings and chapter summaries while you write.",
   "teaserExampleSource": "Breakdown example · Jiutian Zhanshen Jue · Xiao Zhiliao · first 3 chapters",
   "trialLimits": "Once per account: the first {{chapters}} chapters, up to {{characters}} characters in total. A successful submission uses your trial.",
   "trialIncomplete": "This trial did not fully finish. Whatever was broken down stays available; the trial is not restored. Upgrade to Pro to continue.",

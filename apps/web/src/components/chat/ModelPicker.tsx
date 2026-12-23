@@ -21,7 +21,7 @@ const effortLabels: Record<string, string> = {
 function ConnectedPicker({ isMobile, sessionId }: Props) {
   const { i18n } = useTranslation();
   const english = (i18n?.resolvedLanguage ?? i18n?.language ?? "zh").startsWith("en");
-  const { models, current, effort, select, catalog, refresh, missing } = useCurrentModel();
+  const { models, current, effort, select, catalog, refresh, missing } = useCurrentModel(sessionId);
   const { data: usage } = useQuery<ModelUsage>({ queryKey: usageKey(sessionId), queryFn: skipToken });
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDivElement>(null);

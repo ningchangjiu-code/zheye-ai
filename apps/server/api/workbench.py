@@ -6,7 +6,7 @@ import zipfile
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
 from fastapi import File as FastAPIFile
@@ -21,12 +21,13 @@ from core.project_access import verify_project_ownership
 from database import get_session
 from models import File, Project, User
 from models.file_model import MAX_FILE_TITLE_LENGTH
-from services.chat_attachment_parser import MAX_UPLOAD_BYTES
+from services.chat_attachment_parser import MAX_UPLOAD_BYTES, decode_text
 from services.chat_attachments import preview_upload, remove_upload, save_upload
 from services.core.auth_service import get_current_active_user
 from services.features.file_version_service import get_file_version_service
-from services.file_tree_rules import resolve_new_file_order, validate_parent_assignment
+from services.file_tree_rules import lock_project_for_files, resolve_new_file_order, validate_parent_assignment
 from services.infra.file_search_service import FileSearchService, FileSearchUnavailableError
+from services.resumable_uploads import CHUNK_SIZE, StartUpload, begin_upload, resolve_upload, store_part
 from services.writing_stats_service import (
     MAX_DAILY_WRITING_GOAL,
     get_writing_stats,
@@ -173,6 +174,8 @@ def _validate_import_entries(entries: Iterable[ImportTreeEntry]) -> list[tuple[t
         if entry.file_type not in IMPORT_FILE_TYPES and entry.file_type != "folder":
             _raise_import_error(f"Unsupported imported file type: {entry.file_type}")
         if entry.file_type != "folder":
+            if "\x00" in entry.content:
+                _raise_import_error(f"文本包含无法读取的空字符：{entry.path}")
             total_bytes += len(entry.content.encode("utf-8"))
             if total_bytes > MAX_IMPORT_TEXT_BYTES:
                 _raise_import_error("The uncompressed import exceeds 50 MB.")
@@ -214,7 +217,8 @@ def _create_imported_tree(
     entries: list[tuple[tuple[str, ...], str, str]],
 ) -> list[ImportedFile]:
     try:
-        parent_id = validate_parent_assignment(session, project_id, parent_id)
+        lock_project_for_files(session, project_id, exclusive=True)
+        parent_id = validate_parent_assignment(session, project_id, parent_id, refresh_parent=True)
         directory_paths = _directory_paths(entries)
         folder_by_path: dict[tuple[str, ...], File] = {}
         imported: list[ImportedFile] = []
@@ -241,6 +245,7 @@ def _create_imported_tree(
                     actual_parent_id,
                     title=title,
                     metadata=None,
+                    requested_order=None,
                     file_type="folder",
                 )
                 folder = File(
@@ -282,6 +287,7 @@ def _create_imported_tree(
                 actual_parent_id,
                 title=title,
                 metadata=None,
+                requested_order=None,
                 file_type=file_type,
             )
             file = File(
@@ -311,14 +317,39 @@ def _create_imported_tree(
         raise
 
 
+@router.post("/uploads")
+def start_resumable_upload(
+    request: StartUpload,
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+):
+    return begin_upload(session, current_user, request)
+
+
+@router.post("/uploads/{upload_id}/{part}", status_code=204)
+def upload_part(
+    upload_id: str,
+    part: int,
+    file: UploadFile,
+    sha256: Annotated[str, Form()],
+    compressed: Annotated[bool, Form()] = False,
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+) -> None:
+    store_part(session, current_user.id, upload_id, part, sha256, file.file.read(CHUNK_SIZE + 1), compressed)
+
+
 @router.post("/projects/{project_id}/chat-attachments")
 def upload_chat_attachment(
     project_id: str,
     file: UploadFile,
+    upload_id: Annotated[str | None, Form()] = None,
     current_user: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
     verify_project_ownership(project_id, current_user, session)
+    if upload_id:
+        file = resolve_upload(session, current_user.id, upload_id, file, "chat", project_id)
     return save_upload(
         session, user_id=current_user.id, project_id=project_id,
         filename=file.filename or "", payload=file.file.read(MAX_UPLOAD_BYTES + 1),
@@ -579,6 +610,23 @@ def import_project_tree(
     return {"files": imported}
 
 
+@router.post("/projects/{project_id}/files/import-bundle", response_model=ImportResponse)
+def import_project_bundle(
+    project_id: str,
+    file: UploadFile,
+    upload_id: Annotated[str, Form()],
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+) -> dict[str, list[ImportedFile]]:
+    verify_project_ownership(project_id, current_user, session)
+    source = resolve_upload(session, current_user.id, upload_id, file, "tree", project_id)
+    try:
+        request = ImportTreeRequest.model_validate_json(source.file.read())
+    except ValueError as exc:
+        raise APIException(error_code=ErrorCode.VALIDATION_ERROR, status_code=422, detail="目录导入格式无效。") from exc
+    return import_project_tree(project_id, request, current_user, session)
+
+
 @router.post(
     "/projects/{project_id}/files/import-zip",
     response_model=ImportResponse,
@@ -586,6 +634,7 @@ def import_project_tree(
 def import_project_zip(
     project_id: str,
     file: UploadFile = FastAPIFile(...),
+    upload_id: Annotated[str | None, Form()] = None,
     parent_id: str | None = Form(None),
     default_file_type: FileTypeLiteral = Form("document"),
     current_user: User = Depends(get_current_active_user),
@@ -594,6 +643,8 @@ def import_project_zip(
     verify_project_ownership(project_id, current_user, session)
     if default_file_type == "folder":
         _raise_import_error("ZIP files need a document file type.")
+    if upload_id:
+        file = resolve_upload(session, current_user.id, upload_id, file, "zip", project_id)
     archive_bytes = file.file.read(MAX_IMPORT_TEXT_BYTES + 1)
     if len(archive_bytes) > MAX_IMPORT_TEXT_BYTES:
         _raise_import_error("The ZIP archive exceeds 50 MB.")
@@ -630,12 +681,12 @@ def import_project_zip(
             if total_uncompressed > MAX_IMPORT_TEXT_BYTES:
                 _raise_import_error("The uncompressed ZIP archive exceeds 50 MB.")
             try:
-                content = archive.read(info).decode("utf-8-sig")
-            except UnicodeDecodeError as exc:
+                content = decode_text(archive.read(info))
+            except ValueError as exc:
                 raise APIException(
                     error_code=ErrorCode.FILE_ENCODING_UNSUPPORTED,
                     status_code=400,
-                    detail=f"Only UTF-8 text files can be imported: {info.filename}",
+                    detail=f"无法识别文本编码，请转换为 UTF-8 后重试： {info.filename}",
                 ) from exc
             entries.append(
                 ImportTreeEntry(

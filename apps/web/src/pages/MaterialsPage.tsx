@@ -74,7 +74,9 @@ export default function MaterialsPage() {
       <DashboardPageHeader
         title={t("materials:title")}
         subtitle={
-          state.hasWorkspaceAccess
+          state.chapterOnly
+            ? t("materials:chapterOnly.subtitle", { defaultValue: "上传 TXT 自动分章，保留原件供阅读和下载。AI 拆解服务暂未连接。" })
+            : state.hasWorkspaceAccess
             ? t("materials:paidSubtitle", {
                 defaultValue: "上传参考小说，拆出角色、世界观和章节梗概，写作时随时引用",
               })
@@ -168,7 +170,8 @@ export default function MaterialsPage() {
           actionSize={actionSize}
           isMobile={isMobile}
           showDeleteAction={showDeleteAction}
-          decomposeQuotaLimit={state.materialDecomposeQuota?.limit}
+          chapterOnly={state.chapterOnly}
+          decomposeQuotaLimit={state.chapterOnly ? undefined : state.materialDecomposeQuota?.limit}
           remainingDecompositions={state.remainingDecompositions}
           isMaterialsQuotaExhausted={state.isMaterialsQuotaExhausted}
           exhaustedMessage={state.exhaustedMessage}
@@ -186,9 +189,12 @@ export default function MaterialsPage() {
       {/* Upload Modal */}
       <MaterialUploadModal
         open={state.showUploadModal}
+        chapterOnly={state.chapterOnly}
         file={state.file}
         title={state.title}
         uploading={state.uploading}
+        progress={state.progress}
+        onPause={state.pauseUpload}
         error={state.error}
         trialAvailable={state.trialAvailable}
         trialMaxChapters={state.materialTrial?.max_chapters}

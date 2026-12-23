@@ -8,8 +8,8 @@ vi.mock("../../../lib/apiClient", () => ({
   readApiError: async () => new Error("损坏"),
 }));
 
-function Panel({ project }: {project: string}) {
-  const uploads = useChatUploads(project, "alice");
+function Panel({ project, scope }: {project: string; scope?: string}) {
+  const uploads = useChatUploads(project, "alice", scope);
   return (
     <div data-testid="surface" {...uploads.events}>
       <input placeholder="message" />
@@ -20,6 +20,19 @@ function Panel({ project }: {project: string}) {
     </div>
   );
 }
+
+it("finishes an upload in its original conversation while another session is open", async () => {
+  const { rerender } = render(<Panel project="book" scope="one" />);
+  let finish!: (value: unknown) => void;
+  upload.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const surface = screen.getByTestId("surface");
+  fireEvent.drop(surface, { dataTransfer: { types: ["Files"], files: [new File(["情节"], "a.md")] } });
+  rerender(<Panel project="book" scope="two" />);
+  await act(async () => finish({ ok: true, json: async () => ({ id: "ready", entries: [] }) }));
+  expect(screen.queryByText("a.md ready")).toBeNull();
+  rerender(<Panel project="book" scope="one" />);
+  expect(screen.getByText("a.md ready")).toBeVisible();
+});
 
 it("accepts multi-drop and clipboard files, ignores text and isolates a late response", async () => {
   const { rerender } = render(<Panel project="p" />);

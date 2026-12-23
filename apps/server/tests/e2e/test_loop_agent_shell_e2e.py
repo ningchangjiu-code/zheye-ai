@@ -19,7 +19,7 @@ from sqlmodel import Session, select
 from starlette.requests import Request
 
 import api.agent as agent_api
-from models import ChatMessage, File, Project, User
+from models import ChatMessage, ChatSession, File, Project, User
 from services.core.auth_service import hash_password
 from services.features.file_version_service import FileVersionService
 from tests.test_agent.test_file_body_resume import Reply, ScriptedModel
@@ -125,6 +125,278 @@ async def _post(client: AsyncClient, token: str, project: Project, message: str)
         json={"project_id": project.id, "message": message},
         headers={"Authorization": f"Bearer {token}"},
     )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_project_threads_stop_before_first_token_and_keep_distinct_history(
+    client, db_session, shell_db, scripted
+):
+    user, token, project = await _login(client, db_session)
+    second = Project(name="海上灯塔", owner_id=user.id, project_type="novel")
+    db_session.add(second)
+    db_session.flush()
+    threads = [
+        ChatSession(user_id=user.id, project_id=book.id, is_active=index != 1)
+        for index, book in enumerate((project, project, second))
+    ]
+    db_session.add_all(threads)
+    db_session.commit()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-Client-Detach-Contract": "1",
+        "X-Client-Stop-Contract": "1",
+    }
+    started = [asyncio.Event() for _ in threads]
+    finish = asyncio.Event()
+    turns = [
+        {"project_id": thread.project_id, "session_id": thread.id, "message": f"私有主题{index}"}
+        for index, thread in enumerate(threads)
+    ]
+    model = ScriptedModel(runs=[
+        [Reply(text="" if index == 1 else f"独立回复{index}", before=event.set, hang=finish)]
+        for index, event in enumerate(started)
+    ])
+    patches = scripted(model)
+    tasks = []
+    url = "/api/v1/agent"
+    with patches[0], patches[1], patches[2], patches[3]:
+        try:
+            for turn, entered in zip(turns, started, strict=True):
+                tasks.append(asyncio.create_task(client.post(
+                    f"{url}/stream", json=turn, headers={**headers, "X-Client-Run-Token": str(uuid4())},
+                )))
+                await asyncio.wait_for(entered.wait(), 8)
+            status = await client.get(f"{url}/runs/status", headers=headers)
+            runs = {run["session_id"]: run for run in status.json()["runs"]}
+            assert set(runs) == {thread.id for thread in threads}
+            for thread in threads:
+                assert runs[thread.id]["project_id"] == thread.project_id
+            focused = await client.get(
+                f"{url}/runs/status", params={"session_id": threads[1].id}, headers=headers,
+            )
+            [target] = focused.json()["runs"]
+            assert target["session_id"] == threads[1].id
+            busy = await client.post(f"{url}/stream", json=turns[0], headers=headers)
+            assert busy.status_code == 409 and busy.json()["error_code"] == "ERR_SESSION_BUSY"
+            stop = await client.post(
+                f"{url}/stop", json={"agent_run_id": target["agent_run_id"]}, headers=headers,
+            )
+            assert stop.json()["stop_requested"] is True
+            stopped = await asyncio.wait_for(asyncio.shield(tasks[1]), 4)
+            assert any(
+                name == "done" and payload.get("stop_reason") == "user_stopped"
+                for name, payload in _parse_sse(stopped.text)
+            )
+            assert model.closed_early_count == 1
+            assert not tasks[0].done() and not tasks[2].done()
+        finally:
+            finish.set()
+            responses = await asyncio.gather(*tasks)
+            await asyncio.gather(*agent_api._round_outcome_tasks)
+    for index, response in enumerate(responses):
+        assert response.status_code == 200
+        thread_id = threads[index].id
+        rows = db_session.exec(select(ChatMessage).where(ChatMessage.session_id == thread_id)).all()
+        assert len(rows) == 2
+        messages = {row.role: row for row in rows}
+        assert messages["user"].content == turns[index]["message"]
+        if index == 1:
+            assert json.loads(messages["assistant"].message_metadata)["stop_reason"] == "user_stopped"
+        else:
+            assert messages["assistant"].content == f"独立回复{index}"
+        for other in range(len(threads)):
+            if other != index:
+                assert turns[other]["message"] not in str(model.run_inputs[index])
+
+
+@pytest.mark.asyncio
+async def test_parallel_chapter_rewrite_cannot_rebase_onto_another_threads_edit(
+    client, db_session, shell_db, scripted
+):
+    user, token, project = await _login(client, db_session)
+    chapter = _ai_chapter(db_session, project, "第1章 雨夜", "雨下了一夜。\n灯一直亮着。")
+    threads = [ChatSession(user_id=user.id, project_id=project.id, is_active=active) for active in (True, False)]
+    db_session.add_all(threads)
+    db_session.commit()
+    ready, resume = asyncio.Event(), asyncio.Event()
+    model = ScriptedModel(runs=[
+        [
+            Reply(text="", tools=(("read_files", {"ids": [chapter.id]}),)),
+            Reply(text="", before=ready.set, hang=resume, tools=(("write_chapter", {
+                "chapter": 1, "title": "雨夜", "file_type": "draft",
+            }),)),
+            Reply(text=f"<file>\n{NEW_BODY}\n</file>\n"),
+        ],
+        [
+            Reply(text="", tools=(("read_files", {"ids": [chapter.id]}),)),
+            Reply(text="", tools=(("edit_file", {
+                "id": chapter.id, "edits": [{"op": "replace", "old": "灯一直亮着。", "new": "灯熄了。"}],
+            }),)),
+            Reply(text="改好了第二句。"),
+        ],
+    ])
+
+    async def send(thread, message):
+        return await client.post(
+            "/api/v1/agent/stream",
+            json={"project_id": project.id, "session_id": thread.id, "message": message},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    patches = scripted(model)
+    with patches[0], patches[1], patches[2], patches[3]:
+        pending = asyncio.create_task(send(threads[0], "重新写第一章"))
+        try:
+            await asyncio.wait_for(ready.wait(), 8)
+            other = await send(threads[1], "让灯熄灭")
+            assert "event: file_edit_end" in other.text
+        finally:
+            resume.set()
+            first = await pending
+    assert first.status_code == 200
+    assert _content(db_session, chapter.id) == "雨下了一夜。\n灯熄了。"
+    assert model.errors("stale_content")
+
+
+@pytest.mark.asyncio
+async def test_fork_attachment_reads_stop_at_anchor_and_never_mix_sibling_threads(
+    client, db_session, shell_db, scripted,
+):
+    from agent.loop.turn_context import build_loop_turn_context
+    from agent.tools.mcp_tools import _read_files_sync
+    from agent.tools.tool_context import AgentRequestContext
+    user, token, project = await _login(client, db_session)
+    scope = {"user_id": user.id, "project_id": project.id}
+    source = ChatSession(**scope)
+    sibling = ChatSession(**scope, is_active=False, kind="temporary", parent_session_id=source.id)
+    db_session.add_all([source, sibling])
+    db_session.commit()
+    headers = {"Authorization": f"Bearer {token}"}
+    uploads = []
+    model = ScriptedModel(runs=[[Reply(text="已阅读。")], [Reply(text="已阅读。")]])
+    patches = scripted(model)
+    with patches[0], patches[1], patches[2], patches[3]:
+        for index in range(2):
+            upload = await client.post(
+                f"/api/v1/projects/{project.id}/chat-attachments",
+                files={"file": (f"文档{index}.txt", f"独立内容{index}".encode())}, headers=headers,
+            )
+            uploads.append(upload.json())
+            sent = await client.post(
+                "/api/v1/agent/stream",
+                json={
+                    "project_id": project.id, "session_id": source.id, "message": f"阅读文档{index}",
+                    "metadata": {"chat_attachment_ids": [uploads[index]["id"]]},
+                },
+                headers=headers,
+            )
+            assert "event: done" in sent.text
+    anchor = db_session.exec(select(ChatMessage).where(
+        ChatMessage.session_id == source.id, ChatMessage.content == "阅读文档0",
+    )).one()
+    fork = await client.post(
+        f"/api/v1/chat/session/{project.id}/history/{source.id}/branch",
+        json={"mode": "through", "title": "试验", "message_id": anchor.id}, headers=headers,
+    )
+    branch_id = fork.json()["session"]["id"]
+    for thread_id, expected in ((source.id, {0, 1}), (sibling.id, set()), (branch_id, {0})):
+        turn = build_loop_turn_context(db_session, **scope, metadata={}, language="zh", chat_session_id=thread_id)
+        assert set(turn.chat_attachment_ids) == {uploads[i]["id"] for i in expected}
+        context = AgentRequestContext(session=db_session, **scope, chat_attachment_ids=turn.chat_attachment_ids)
+        for index, item in enumerate(uploads):
+            result = _read_files_sync({"ids": [item["entries"][0]["id"]]}, context)
+            assert (f"独立内容{index}" in str(result)) == (index in expected)
+
+
+@pytest.mark.asyncio
+async def test_project_memory_write_consent_expires_after_one_turn(client, db_session, shell_db, scripted):
+    user, token, project = await _login(client, db_session)
+    thread = ChatSession(user_id=user.id, project_id=project.id)
+    db_session.add(thread)
+    db_session.commit()
+    summaries = ["讨论中的想法", "作者确认的梗概", "另一种假设"]
+    model = ScriptedModel(runs=[
+        [Reply(text="", tools=(("update_project", {"summary": summary}),)), Reply(text="继续讨论。")]
+        for summary in summaries
+    ])
+    patches = scripted(model)
+    with patches[0], patches[1], patches[2], patches[3]:
+        for index, metadata in enumerate(({}, {"allow_project_memory_write": True}, {})):
+            response = await client.post(
+                "/api/v1/agent/stream",
+                json={
+                    "project_id": project.id, "session_id": thread.id,
+                    "message": summaries[index], "metadata": metadata,
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert response.status_code == 200
+            db_session.refresh(project)
+            assert (project.summary or "") == (summaries[1] if index else "")
+    assert len(model.errors("tool_not_found")) == 2
+    for row in db_session.exec(select(ChatMessage).where(ChatMessage.session_id == thread.id)).all():
+        assert "allow_project_memory_write" not in (row.message_metadata or "")
+
+
+@pytest.mark.asyncio
+async def test_concurrent_memory_updates_protect_overlapping_fields_and_allow_distinct_edits(
+    client, db_session, shell_db,
+):
+    from agent.tools.tool_context import AgentRequestContext
+
+    user, _, project = await _login(client, db_session)
+    original = {"summary": project.summary, "writing_style": project.writing_style}
+    context = AgentRequestContext(
+        user_id=user.id, project_id=project.id, project_snapshot=original.copy(), allow_project_memory_write=True,
+    )
+    with Session(shell_db) as other:
+        other_project = other.get(Project, project.id)
+        other_project.summary = "另一会话确认的新梗概"
+        other.commit()
+    with Session(shell_db) as session:
+        executor = context.executor(session)
+        executor.update_project_status(project.id, writing_style="白描")
+        with pytest.raises(ValueError, match="未覆盖"):
+            executor.update_project_status(project.id, summary="旧构想")
+    db_session.refresh(project)
+    assert project.summary == "另一会话确认的新梗概"
+    assert project.writing_style == "白描"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["temporary", "branch"])
+async def test_discussions_allow_reads_but_deny_model_injected_writes(
+    client, db_session, shell_db, scripted, kind
+):
+    user, token, project = await _login(client, db_session)
+    chapter = _ai_chapter(db_session, project, "第1章 雨夜", "地上的积水。")
+    thread = ChatSession(user_id=user.id, project_id=project.id, kind=kind)
+    db_session.add(thread)
+    db_session.commit()
+    model = ScriptedModel(runs=[[
+        Reply(text="", tools=(("read_files", {"ids": [chapter.id]}),)),
+        Reply(text="", tools=(
+            ("edit_file", {"id": chapter.id, "edits": [{"op": "append", "new": "试验"}]}),
+            ("update_project", {"title": "试验"}),
+        )),
+        Reply(text="以下是讨论稿。"),
+    ]])
+    patches = scripted(model)
+    with patches[0], patches[1], patches[2], patches[3]:
+        response = await client.post(
+            "/api/v1/agent/stream",
+            json={
+                "project_id": project.id, "session_id": thread.id, "message": "推演故事",
+                "metadata": {"allow_project_memory_write": True},
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert response.status_code == 200
+    assert _content(db_session, chapter.id) == "地上的积水。"
+    db_session.refresh(project)
+    assert project.name == "Loop Shell"
+    assert model.tool_calls[0].output["status"] == "success"
+    assert len(model.errors("tool_not_found")) == 2
 
 
 @pytest.mark.asyncio

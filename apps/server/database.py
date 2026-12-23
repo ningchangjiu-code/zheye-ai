@@ -308,6 +308,18 @@ async def init_db():
                     "ADD COLUMN IF NOT EXISTS model_api_key_hint VARCHAR(16)"
                 )
             )
+            await conn.execute(
+                text(
+                    "ALTER TABLE chat_session "
+                    "ADD COLUMN IF NOT EXISTS kind VARCHAR NOT NULL DEFAULT 'normal', "
+                    "ADD COLUMN IF NOT EXISTS parent_session_id VARCHAR, "
+                    "ADD COLUMN IF NOT EXISTS fork_message_id VARCHAR, "
+                    "ADD COLUMN IF NOT EXISTS pinned BOOLEAN NOT NULL DEFAULT false, "
+                    "ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT false, "
+                    "ADD COLUMN IF NOT EXISTS deleted BOOLEAN NOT NULL DEFAULT false, "
+                    "ADD COLUMN IF NOT EXISTS auto_title BOOLEAN NOT NULL DEFAULT false"
+                )
+            )
 
         all_index_sql = (*COMMON_PERFORMANCE_INDEX_SQL, *POSTGRES_PERFORMANCE_INDEX_SQL)
         if all_index_sql:

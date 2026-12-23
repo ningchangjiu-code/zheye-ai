@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useThreadDraftItems } from "../hooks/useThreadDraftItems";
+import React, { createContext, useContext, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 /**
@@ -58,7 +59,7 @@ const isSameLibrarySource = (
 };
 
 export const MaterialAttachmentProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [attachedMaterials, setAttachedMaterials] = useState<AttachedMaterial[]>([]);
+  const [attachedMaterials, setAttachedMaterials] = useThreadDraftItems<AttachedMaterial>("materials");
   const attachedMaterialsRef = useRef<AttachedMaterial[]>(attachedMaterials);
 
   useEffect(() => {
@@ -97,7 +98,7 @@ export const MaterialAttachmentProvider: React.FC<{ children: ReactNode }> = ({ 
     attachedMaterialsRef.current = next;
     setAttachedMaterials(next);
     return true;
-  }, []);
+  }, [setAttachedMaterials]);
 
   // Remove a material
   const removeMaterial = useCallback((id: string) => {
@@ -106,7 +107,7 @@ export const MaterialAttachmentProvider: React.FC<{ children: ReactNode }> = ({ 
       attachedMaterialsRef.current = next;
       return next;
     });
-  }, []);
+  }, [setAttachedMaterials]);
 
   // Check if material is attached
   const isMaterialAttached = useCallback((id: string): boolean => {
@@ -117,7 +118,7 @@ export const MaterialAttachmentProvider: React.FC<{ children: ReactNode }> = ({ 
   const clearMaterials = useCallback(() => {
     attachedMaterialsRef.current = [];
     setAttachedMaterials([]);
-  }, []);
+  }, [setAttachedMaterials]);
 
   const value = useMemo<MaterialAttachmentContextType>(() => ({
     attachedMaterials,

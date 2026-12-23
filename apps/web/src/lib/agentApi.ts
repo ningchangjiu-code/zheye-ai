@@ -1234,12 +1234,14 @@ export interface AgentRunStatusRun {
 export interface AgentRunStatus {
   state: AgentRunState;
   run: AgentRunStatusRun | null;
+  runs?: AgentRunStatusRun[];
 }
 
 function parseAgentRunStatus(payload: unknown): AgentRunStatus | null {
   const data = (payload && typeof payload === "object" ? payload : {}) as {
     state?: unknown;
     run?: unknown;
+    runs?: unknown;
   };
   if (data.state !== "running" && data.state !== "busy" && data.state !== "idle") return null;
   const run = (data.run && typeof data.run === "object" ? data.run : null) as
@@ -1250,6 +1252,9 @@ function parseAgentRunStatus(payload: unknown): AgentRunStatus | null {
   }
   return {
     state: data.state,
+    ...(Array.isArray(data.runs) ? {
+      runs: data.runs.flatMap(item => parseAgentRunStatus({ state: "running", run: item })?.run ?? []),
+    } : {}),
     run: {
       agent_run_id: run.agent_run_id,
       project_id: run.project_id,
@@ -1269,8 +1274,10 @@ function parseAgentRunStatus(payload: unknown): AgentRunStatus | null {
  *
  * @returns 服务端的答复；网络错误、超时、5xx、429 等无法判断时返回 null（稍后再问）
  */
-export async function fetchAgentRunStatus(run: AgentRunRef = {}): Promise<AgentRunStatus | null> {
+export async function fetchAgentRunStatus(run: AgentRunRef & { projectId?: string; sessionId?: string | null } = {}): Promise<AgentRunStatus | null> {
   const query = new URLSearchParams();
+  if (run.projectId) query.set("project_id", run.projectId);
+  if (run.sessionId) query.set("session_id", run.sessionId);
   if (run.agentRunId) query.set("agent_run_id", run.agentRunId);
   if (run.clientRunToken) query.set("client_run_token", run.clientRunToken);
   const suffix = query.toString();

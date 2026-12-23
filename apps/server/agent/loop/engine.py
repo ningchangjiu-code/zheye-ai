@@ -659,8 +659,8 @@ async def run_loop_agent_streaming(
         truncation_directive = ""
 
     req_ctx.current_agent = LOOP_AGENT_TYPE
-    # 写作约定由模型按提示判断是否追加（只追加、不删改、expected_notes 冲突保护照旧）。
-    req_ctx.notes_append_allowed = True
+    # Appending conventions requires explicit permission on the current turn.
+    req_ctx.notes_append_allowed = req_ctx.allow_project_memory_write and not req_ctx.project_read_only
     req_ctx.begin_agent_run()
 
     runs = 0

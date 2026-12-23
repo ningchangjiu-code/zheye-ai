@@ -20,7 +20,7 @@ from services.core.auth_service import hash_password
 from services.quota_service import quota_service
 
 _CHARGED_PERIOD = datetime(2026, 11, 5, 16, tzinfo=UTC)
-_BUSY_MESSAGE_ZH = "已有任务正在进行，请等待完成或停止当前任务后再试。"
+_BUSY_MESSAGE_ZH = "并行任务已达上限，请等待任一任务完成或停止后再试。"
 
 
 def _sse(event: str, data: dict) -> str:
@@ -83,22 +83,23 @@ async def _once_frames():
 
 
 async def _assert_slot_free(user_id: str) -> None:
-    slot = await limit.acquire_account_run_slot(user_id)
-    await slot.release()
+    slots = [await limit.acquire_account_run_slot(user_id) for _ in range(limit.ACCOUNT_MAX_CONCURRENT_RUNS)]
+    for slot in slots:
+        await slot.release()
 
 
 def test_busy_message_is_the_confirmed_copy():
     assert ERROR_MESSAGES["zh"][ErrorCode.ACCOUNT_RUNS_BUSY] == _BUSY_MESSAGE_ZH
     assert ERROR_MESSAGES["en"][ErrorCode.ACCOUNT_RUNS_BUSY] == (
-        "A task is already running. Wait for it to finish or stop it, then try again."
+        "Parallel task limit reached. Wait for a task to finish or stop one, then try again."
     )
 
 
 @pytest.mark.integration
-async def test_two_simultaneous_requests_only_one_enters(client: AsyncClient, db_session):
-    """跨项目同时到达 2 个：1 个进入并扣额，另一个 409 且不运行、不扣额。"""
+async def test_fifth_simultaneous_request_is_rejected_before_charging(client: AsyncClient, db_session):
+    """跨项目同时到达 5 个：4 个进入并扣额，另一个 409 且不运行、不扣额。"""
     token, user = await _login(client, db_session)
-    projects = [_project(db_session, user, f"Limit {index}") for index in range(2)]
+    projects = [_project(db_session, user, f"Limit {index}") for index in range(5)]
     finish = asyncio.Event()
 
     async def held_frames():
@@ -122,11 +123,11 @@ async def test_two_simultaneous_requests_only_one_enters(client: AsyncClient, db
             asyncio.gather(*(post_one(project) for project in projects)), 30
         )
 
-    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert sorted(response.status_code for response in responses) == [200, 200, 200, 200, 409]
     refused = next(response for response in responses if response.status_code == 409)
     assert refused.json()["error_code"] == "ERR_ACCOUNT_RUNS_BUSY"
-    assert service.started == 1
-    assert reserve.call_count == 1
+    assert service.started == 4
+    assert reserve.call_count == 4
     await _assert_slot_free(str(user.id))
 
 
@@ -137,7 +138,7 @@ async def test_slot_held_elsewhere_blocks_other_sessions_and_projects_without_ch
     """别的设备 / 项目 / 会话占满时：不论这里带什么 session_id 都拒绝，真实额度不动。"""
     token, user = await _login(client, db_session)
     project = _project(db_session, user)
-    held = [await limit.acquire_account_run_slot(str(user.id))]
+    held = [await limit.acquire_account_run_slot(str(user.id)) for _ in range(limit.ACCOUNT_MAX_CONCURRENT_RUNS)]
     service = _Service(_once_frames)
     try:
         with patch("api.agent.get_agent_service", return_value=service):
@@ -158,7 +159,7 @@ async def test_refusal_does_not_affect_another_account(client: AsyncClient, db_s
     token, user = await _login(client, db_session)
     other_token, other = await _login(client, db_session)
     other_project = _project(db_session, other)
-    held = [await limit.acquire_account_run_slot(str(user.id))]
+    held = [await limit.acquire_account_run_slot(str(user.id)) for _ in range(limit.ACCOUNT_MAX_CONCURRENT_RUNS)]
     try:
         with (
             patch("api.agent.get_agent_service", return_value=_Service(_once_frames)),

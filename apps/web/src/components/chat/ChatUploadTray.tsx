@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, CirclePlus, FileWarning, Loader2, RotateCw, UploadCloud, X } from "lucide-react";
+import { Check, CirclePlus, FileWarning, Loader2, Pause, Play, RotateCw, UploadCloud, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "../ui/IconButton";
 import { Modal } from "../ui/Modal";
 import type { ChatUploads } from "./useChatUploads";
+import { UploadProgressBar } from "../UploadProgressBar";
 import { authenticatedFetch } from "../../lib/apiClient";
 
 export interface AttachmentTarget {
@@ -119,15 +120,15 @@ export function ChatUploadTray({ uploads }: { uploads: ChatUploads }) {
   return (
     <div className="shrink-0 max-h-28 overflow-auto space-y-1 text-xs" aria-live="polite">
       {uploads.items.map(item => {
-        const { parsed, error, file } = item;
+        const { parsed, error, file, progress, paused } = item;
         const warnings = parsed?.skipped.length ?? 0;
-        const Icon = error || warnings ? FileWarning : parsed ? Check : Loader2;
+        const Icon = error || warnings ? FileWarning : parsed ? Check : paused ? Pause : Loader2;
         const status = parsed
           ? english ? `Ready · ${parsed.entries.length}` : `已解析 ${parsed.entries.length} 份`
           : english ? "Uploading and parsing…" : "上传解析中…";
         return (
           <div className="flex items-center gap-1 rounded-lg bg-[hsl(var(--bg-tertiary))] pl-2" key={item.key}>
-            <Icon size={15} className={error || warnings ? "shrink-0 text-[hsl(var(--error-text))]" : parsed ? "shrink-0" : "shrink-0 motion-safe:animate-spin"} />
+            <Icon size={15} className={error || warnings ? "shrink-0 text-[hsl(var(--error-text))]" : parsed || paused ? "shrink-0" : "shrink-0 motion-safe:animate-spin"} />
             <button
               type="button" disabled={!parsed}
               className="min-w-0 flex-1 py-1.5 text-left enabled:hover:underline"
@@ -136,11 +137,18 @@ export function ChatUploadTray({ uploads }: { uploads: ChatUploads }) {
             >
               <span className="block truncate font-medium">{file.name}</span>
               <span className={error ? "break-words text-[hsl(var(--error-text))]" : "text-[hsl(var(--text-secondary))]"}>
-                {error || status}
+                {paused ? (english ? "Paused" : "已暂停") : error || (!progress && status)}
+                {progress && !parsed && !error && !paused && <UploadProgressBar progress={progress} />}
+                {(paused || error) && progress && <span> · {Math.floor(progress.loaded * 100 / progress.total)}%</span>}
                 {warnings > 0 && (english ? ` · Skipped ${warnings}` : ` · 跳过 ${warnings} 份`)}
               </span>
             </button>
-            {(error || parsed) && <IconButton
+            {!parsed && progress && progress.phase !== "processing" && <IconButton
+              label={paused || error ? (english ? "Resume" : "继续上传") : (english ? "Pause" : "暂停上传")}
+              icon={paused || error ? <Play size={14} /> : <Pause size={14} />}
+              onClick={() => uploads.togglePause(item)}
+            />}
+            {!item.restored && (parsed || (error && (!progress || progress.phase === "processing"))) && <IconButton
               label={english ? "Re-upload" : "重新上传"} icon={<RotateCw size={14} />}
               onClick={() => {
                 uploads.remove(item);

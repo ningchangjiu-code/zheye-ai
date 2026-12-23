@@ -13,6 +13,7 @@ import {
   notifyFileRemoved,
   recordKnownProjectTree,
 } from "../lib/fileRemovalEvents";
+import { RESUMABLE_THRESHOLD, type UploadProgress } from "../lib/resumableUpload";
 import { logger } from "../lib/logger";
 import { toast } from "../lib/toast";
 import { readWorkbenchSwr } from "../lib/workbenchSwrCache";
@@ -86,6 +87,7 @@ export function useFileTree(options: UseFileTreeOptions = {}) {
   const [newItemType, setNewItemType] = useState<string>("draft");
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteFile | null>(null);
   const [deletingFile, setDeletingFile] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress>();
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
@@ -400,7 +402,11 @@ export function useFileTree(options: UseFileTreeOptions = {}) {
       setIsUploading(true);
 
       try {
-        await fileApi.upload(currentProjectId, file);
+        if (file.size >= RESUMABLE_THRESHOLD) {
+          await fileApi.upload(currentProjectId, file, setUploadProgress);
+        } else {
+          await fileApi.upload(currentProjectId, file);
+        }
         await loadData(false);
         toast.success(t("editor:fileTree.uploadSuccess", { name: file.name }));
       } catch (error) {
@@ -421,6 +427,7 @@ export function useFileTree(options: UseFileTreeOptions = {}) {
       } finally {
         if (mountedRef.current) {
           setIsUploading(false);
+          setUploadProgress(undefined);
         }
         if (fileInputRef.current) {
           fileInputRef.current.value = "";
@@ -449,6 +456,7 @@ export function useFileTree(options: UseFileTreeOptions = {}) {
     setPendingDelete,
     deletingFile,
     isUploading,
+    uploadProgress,
     uploadError,
     fileInputRef,
     loadData,

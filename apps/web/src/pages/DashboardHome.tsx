@@ -1,3 +1,4 @@
+import { ThreadActivity } from "../components/chat/ThreadActivity";
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -31,6 +32,7 @@ import { FirstWorkEntry } from "../components/dashboard/FirstWorkEntry";
 import { untouchedFirstWork, useFirstWork } from "../hooks/useFirstWork";
 import { firstWorkQueryKey, type FirstWorkState } from "../lib/firstWorkApi";
 import { MAX_AGENT_MESSAGE_CHARS } from "../lib/agentLimits";
+import { UploadProgressBar } from "../components/UploadProgressBar";
 import { DRAFT_IMPORT_ACCEPT, useDraftImport } from "../hooks/useDraftImport";
 import { requestChatOnOpen } from "../lib/pendingInspiration";
 import { Upload } from "lucide-react";
@@ -64,12 +66,12 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
   startInFirstWork,
   contextCreateProject,
 }: DashboardInspirationComposerProps) {
-  const { t } = useTranslation(['dashboard', 'home', 'common', 'chat']);
+  const { t } = useTranslation(['dashboard', 'home', 'common', 'chat', 'materials']);
   const navigate = useNavigate();
 
   const [isQuickCreating, setIsQuickCreating] = useState(false);
   const draftInputRef = useRef<HTMLInputElement>(null);
-  const { importFiles: importDrafts, isImporting: isImportingDrafts } = useDraftImport();
+  const { importFiles: importDrafts, isImporting: isImportingDrafts, progress: draftProgress } = useDraftImport();
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -217,6 +219,7 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
         </div>
       </div>
 
+      <UploadProgressBar progress={draftProgress} />
       {/* Authors who arrive with a manuscript start from it instead of an idea. */}
       <div className="mt-3 mb-8 flex items-center justify-start">
         <input
@@ -238,6 +241,14 @@ const DashboardInspirationComposer = React.memo(function DashboardInspirationCom
         >
           <Upload className="h-3.5 w-3.5 shrink-0" />
           {t('importDrafts')}
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate("/dashboard/materials")}
+          className="inline-flex min-h-[44px] md:min-h-0 md:py-1.5 items-center gap-1.5 rounded-lg px-2 text-xs text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))] transition-colors"
+        >
+          <Book className="h-3.5 w-3.5 shrink-0" />
+          {t("materials:title", { defaultValue: "素材库" })}
         </button>
       </div>
 
@@ -352,6 +363,7 @@ export default function DashboardHome() {
         />
       </section>
 
+      <ThreadActivity home />
       {/* Recent Projects Section */}
       <div className="mb-7">
         <div className="flex items-center justify-between mb-4">

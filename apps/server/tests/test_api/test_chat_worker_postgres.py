@@ -37,7 +37,10 @@ async def test_chat_new_session_uses_independent_worker_session(monkeypatch, rec
     ids = {name: uuid4().hex for name in ("user", "project", "chat")}
 
     def cursor(_conn, _cursor, statement, _params, _context, _many):
-        frames = [f for f in traceback.extract_stack() if f.filename.endswith(("api/chat.py", "utils/permission.py"))]
+        frames = [
+            f for f in traceback.extract_stack()
+            if f.filename.replace("\\", "/").endswith(("api/chat.py", "utils/permission.py"))
+        ]
         if frames:
             operations.append({"statement": statement, "thread": threading.get_ident(),
                                "frames": [f.name for f in frames]})

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fileApi } from "../lib/api";
+import { RESUMABLE_THRESHOLD, type UploadProgress } from "../lib/resumableUpload";
 import { logger } from "../lib/logger";
 import { toast } from "../lib/toast";
 import { trackEvent } from "../lib/analytics";
@@ -24,6 +25,7 @@ export interface DraftImportResult {
  */
 export function useDraftImport() {
   const { t } = useTranslation(["editor"]);
+  const [progress, setProgress] = useState<UploadProgress>();
   const [isImporting, setIsImporting] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -62,7 +64,10 @@ export function useDraftImport() {
       let chapters = 0;
       for (const file of list) {
         if (!mountedRef.current) return { files: created, failed: false };
-        const result = await fileApi.uploadDraft(projectId, file);
+        setProgress(undefined);
+        const result = file.size >= RESUMABLE_THRESHOLD
+          ? await fileApi.uploadDraft(projectId, file, undefined, { onProgress: setProgress })
+          : await fileApi.uploadDraft(projectId, file);
         created.push(...(result.files ?? []));
         chapters += result.total ?? result.files?.length ?? 0;
         if (result.errors?.length) allErrors.push(...result.errors.map(translateError));
@@ -83,9 +88,12 @@ export function useDraftImport() {
       }
       return { files: created, failed: true };
     } finally {
-      if (mountedRef.current) setIsImporting(false);
+      if (mountedRef.current) {
+        setIsImporting(false);
+        setProgress(undefined);
+      }
     }
   }, [t]);
 
-  return { importFiles, isImporting };
+  return { importFiles, isImporting, progress };
 }

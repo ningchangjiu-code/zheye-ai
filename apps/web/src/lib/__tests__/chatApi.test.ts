@@ -157,7 +157,7 @@ describe('chatApi', () => {
   })
 
   describe('createNewSession', () => {
-    it('creates new session with default title (English)', async () => {
+    it('leaves automatic and localized titles to the server', async () => {
       const mockSession: ChatSession = {
         id: 'session-2',
         user_id: 'user-1',
@@ -174,44 +174,14 @@ describe('chatApi', () => {
 
       expect(result).toEqual(mockSession)
       expect(mockApiPost).toHaveBeenCalledWith(
-        '/api/v1/chat/session/project-1/new?title=New+Chat',
+        '/api/v1/chat/session/project-1/new',
       )
     })
 
-    it('creates new session with default title (Chinese)', async () => {
-      const { getLocale } = await import('../i18n-helpers')
-      const mockGetLocale = getLocale as ReturnType<typeof vi.fn>
-      mockGetLocale.mockReturnValue('zh')
-
-      mockApiPost.mockResolvedValue({ id: 'session-zh' })
-
-      await createNewSession('project-1')
-
+    it('starts a temporary discussion without copying the parent history', async () => {
+      await createNewSession('project-1', 'Passage', { parent: 'origin' })
       expect(mockApiPost).toHaveBeenCalledWith(
-        '/api/v1/chat/session/project-1/new?title=%E6%96%B0%E5%AF%B9%E8%AF%9D',
-      )
-    })
-
-    it.each([
-      ['zh-TW', '新對話'],
-      ['id', 'Obrolan Baru'],
-      ['pt', 'Nova conversa'],
-      ['es', 'Nuevo Chat'],
-      ['ja', '新しいチャット'],
-      ['ko', '새 대화'],
-      ['vi', 'Cuộc trò chuyện mới'],
-    ] as const)('creates new session with localized default title for %s', async (locale, expectedTitle) => {
-      const { getLocale } = await import('../i18n-helpers')
-      const mockGetLocale = getLocale as ReturnType<typeof vi.fn>
-      mockGetLocale.mockReturnValue(locale)
-
-      mockApiPost.mockResolvedValue({ id: `session-${locale}` })
-
-      await createNewSession('project-1')
-
-      const expectedParams = new URLSearchParams({ title: expectedTitle }).toString()
-      expect(mockApiPost).toHaveBeenCalledWith(
-        `/api/v1/chat/session/project-1/new?${expectedParams}`,
+        '/api/v1/chat/session/project-1/new?title=Passage&temporary=true&parent_session_id=origin',
       )
     })
 

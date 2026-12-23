@@ -42,6 +42,7 @@ from agent.tools.file_ops.edit import (
     EDIT_ERROR_SKILL_LIMIT_EXCEEDED,
     EDIT_ERROR_SKILL_NOT_FOUND,
     EDIT_ERROR_SKILL_RESOURCE_NOT_FOUND,
+    EDIT_ERROR_STALE_CONTENT,
     EDIT_ERROR_USER_MESSAGES,
     EditFileError,
     FileWriteBusyError,
@@ -68,7 +69,7 @@ from agent.tools.file_ops.serialization import (
     serialize_file,
     serialize_query_file,
 )
-from agent.tools.permissions import ForbiddenError, NotFoundError, check_project_ownership
+from agent.tools.permissions import ForbiddenError, NotFoundError, changed_during_turn, check_project_ownership
 from agent.tools.tool_context import (  # noqa: F401 - re-exported for callers
     AgentRequestContext,
     _PendingEmptyFileState,
@@ -97,7 +98,7 @@ from config.project_status import (
     ProjectStatusFieldTooLongError,
 )
 from services.features.file_version_service import content_sha256
-from services.file_tree_rules import has_sibling_title_conflict
+from services.file_tree_rules import has_sibling_title_conflict, lock_project_for_files
 from utils.logger import get_logger, log_with_context
 from utils.title_sequence import (
     chapter_title_has_subtitle as _chapter_title_has_subtitle,
@@ -133,6 +134,16 @@ async def _offload_write_tool(
     ``RunOutcome``，比 ``req_ctx.clear()`` 活得长），正常返回或出错时移除；被取消时留着，
     由 service 的截停收尾等它的真实结果（``RunOutcome.settle_inflight_tool_writes``）。
     """
+    if req_ctx is not None and req_ctx.project_read_only:
+        return _make_structured_error(
+            "当前会话仅供讨论，未修改作品或项目记忆。",
+            error_type=EDIT_ERROR_PERMISSION_DENIED, tool_name=tool_name, mutation_applied=False,
+        )
+    if req_ctx is not None and tool_name == "update_project" and not req_ctx.allow_project_memory_write:
+        return _make_structured_error(
+            "本轮没有开启项目记忆写入，未修改作品名或项目记忆。",
+            error_type=EDIT_ERROR_PERMISSION_DENIED, tool_name=tool_name, mutation_applied=False,
+        )
     future = asyncio.ensure_future(asyncio.to_thread(sync_func, args, req_ctx, *extra_args))
     # 取消之后没人再取结果时，先把异常取走（不留 "exception was never retrieved"）。
     future.add_done_callback(lambda done: done.cancelled() or done.exception())
@@ -1318,6 +1329,9 @@ def _write_chapter_sync(
     parent_id = requested_parent_id
 
     with req_ctx.session_scope() as session:
+        # Serialize chapter discovery + insertion, including the absent-row case.
+        # The tool closes this transaction before the model starts streaming prose.
+        lock_project_for_files(session, project_id, exclusive=True)
         if requested_parent_id is not None:
             # 与 create_file 同一套父节点归一（传成上一章的文件 id、剧本项目传了 -draft-folder、逻辑目录别名）：
             # 查找与新建落在同一个目录，不会在已有这一章的目录旁边再建一个。
@@ -1549,6 +1563,15 @@ def _write_chapter_replace(
             error_type=WRITE_CHAPTER_WRITTEN_THIS_TURN_ERROR_TYPE,
             id=file_id,
             chapter=number,
+        )
+
+    # A fresh baseline at tool-call time alone can silently replace an edit made
+    # while this run was reasoning. Check the earlier read and turn boundary too.
+    snapshot = req_ctx.read_snapshot(file_id)
+    if changed_during_turn(row, req_ctx) or (snapshot is not None and snapshot != content):
+        return _write_chapter_error(
+            f"第{number}{unit}已在本轮期间被修改，未执行整章替换。请保留最新版本并向作者说明冲突。",
+            error_type=EDIT_ERROR_STALE_CONTENT, id=file_id, mutation_applied=False,
         )
 
     new_title: str | None = None
@@ -2206,7 +2229,13 @@ def _rename_file_sync(
                     tool_name=tool_name,
                 )
 
-            result = executor.update_file(id=file_id, title=title)
+            if changed_during_turn(current, req_ctx) and not req_ctx.has_written_file(file_id):
+                return _make_structured_error(
+                    "文件在本轮期间发生变更，未改名。",
+                    error_type=EDIT_ERROR_STALE_CONTENT, tool_name=tool_name, id=file_id,
+                    mutation_applied=False,
+                )
+            result = executor.update_file(id=file_id, title=title, expected_updated_at=current.updated_at.isoformat())
             data = {
                 "id": result.get("id", file_id),
                 "title": result.get("title", title),

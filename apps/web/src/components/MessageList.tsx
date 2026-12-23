@@ -71,13 +71,9 @@ export const MessageList = React.memo(
       const scrollElement = scrollContainerRef.current;
       if (!scrollElement) return;
 
-      requestAnimationFrame(() => {
-        if (scrollElement) {
-          scrollElement.scrollTo({
-            top: scrollElement.scrollHeight,
-            behavior: smooth ? 'smooth' : 'instant',
-          });
-        }
+      scrollElement.scrollTo({
+        top: scrollElement.scrollHeight,
+        behavior: smooth ? 'smooth' : 'instant',
       });
     }, [scrollContainerRef]);
 

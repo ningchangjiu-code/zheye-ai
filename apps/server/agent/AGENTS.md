@@ -43,7 +43,7 @@ agent/
 │   ├── empty_files.py      # 空文件的落库核验、恢复写入目标与回滚
 │   ├── sse_pump.py         # SSEStreamPump：心跳、请求墙钟时限、作者停止
 │   ├── detachable_stream.py# DetachableStream：属主任务迭代响应生成器，连接断了这一轮照常跑完（断线续跑）
-│   ├── account_run_limit.py# 账号任务名额（每账号最多 1 个）：原子获取、续租、失效回收
+│   ├── account_run_limit.py# 账号任务名额（每账号最多 4 个）：原子获取、续租、失效回收
 │   ├── stream_billing.py   # StreamBillingTracker：按结构化执行事实判定计费 / 退还与产出回执标记
 │   ├── stream_errors.py    # 错误码、固定文案、retryable / refundable
 │   ├── round_outcome.py    # 停止 / 断线的一轮怎样收尾（终态落库、空白占位文件）
@@ -156,8 +156,8 @@ agent/
   若结构化 `pending_self_check` 为真，或任意单循环 run 通过 `runner.RunExecutionPolicy(defer_wall_clock_soft_landing=True)` 将内层 `limit=wall_clock` 软着陆延迟交回外层循环（记录 `wall_clock_interrupted` 区分自然收束与思考截停/拦截耗尽）后，属于正在跑的 `in_self_check` 且无未完结构化待办、或属于正文写入 run 刚在闭合 `</file>` 完整落库且仅剩写后自查（有新落库正文、停在闭合 `</file>`、非强制中断、未撞输出上限、无待写空文件/截断残稿/未保存替换/未执行工具与插话），均直接按 `end_turn` 正常收尾（停在 `</file>` 尚未写总结或自查 run 未输出文字时补一句确定性的已保存说明），不发暂停卡；资料文件等停在闭合 `</file>` 撞上内层墙钟软着陆时先补一句确定性收尾说明再发 `wall_clock` 暂停卡（避免空白回复）；其余未完成续跑照旧补发 `wall_clock` 暂停卡（`StreamAdapter` 随之将 `stop_reason` 记为 `run_deadline_exceeded`）；工具轮数耗尽、熔断、无进展、重复、截断都由 runner 原样处理（API 墙钟硬超时补发暂停卡时 `iterations_used` 取 `RunOutcome.runs_started`；单循环不再透传死字段 `last_agent`）。[prod-review-followups][n-prod-review]、[prod-audit-round2][n-prod-audit2]、[tools-simplification][n-tools-simplification]
   收尾提醒（`runtime/runner.py` Hook 1 临时追加，不写入历史）用 `LOOP_SOFT_LANDING_PROMPT` / `LOOP_TIME_LANDING_PROMPT`
   （刚调用 write_chapter 或 create_file 还没写 `<file>` 的先写完）。空文件的核验与回滚在 `core/empty_files.py`，收尾说明、插话追加轮提示与续跑说明里的字数在 `loop/run_support.py`。
-- **工具与权限**：`registry.LOOP_TOOL_NAMES` 是唯一的工具集（顺序即请求里工具清单的顺序，前缀缓存依赖它），请求里直接从 `tool_schemas.TOOL_SCHEMAS` 按序取出（`get_exposed_tools()`；`CREATE_FILE_TOOL` 只列资料文件与文件夹，不列 draft / script；`create_file` 与 `write_chapter` 均不再暴露 `empty` 参数，见 [remove-llm-empty-file-param][n-remove-empty]）。没有路由的 read_only / scope_constraints：改不改文件由模型按提示判断，写入直接落库并保留修改卡撤销、历史版本及草稿冲突与版本并发保护（[direct-ai-edits][n-direct-edits]）；
-  写作约定追加许可放开（只追加、`expected_notes` 冲突保护不变）。
+- **工具与权限**：`registry.LOOP_TOOL_NAMES` 是唯一的工具集（顺序即请求里工具清单的顺序，前缀缓存依赖它），请求里直接从 `tool_schemas.TOOL_SCHEMAS` 按序取出（`get_exposed_tools()`；`CREATE_FILE_TOOL` 只列资料文件与文件夹，不列 draft / script；`create_file` 与 `write_chapter` 均不再暴露 `empty` 参数，见 [remove-llm-empty-file-param][n-remove-empty]）。分支与局部讨论由会话 kind 决定，只开放读取工具，运行时同步校验。普通会话改不改文件由模型按提示判断，写入直接落库并保留修改卡撤销、历史版本及草稿冲突与版本并发保护（[direct-ai-edits][n-direct-edits]）；
+  普通会话仅当本次明确传入 `metadata.allow_project_memory_write=true` 才开放 `update_project`。记忆按字段核对本轮读到的快照，写作约定在锁内合并追加。
 - **改稿恢复**：`FileEditor._commit_ai_content` 在文件写锁内为 edit_file 与 write_chapter(replaced) 先用 `stage_pre_ai_write_backup` 备份未进历史的原稿（非空原稿拿不到历史锚点时抛 `PreWriteHistoryUnavailableError` 拒绝覆盖），在同一事务内创建 AI `FileVersion` 并返回轻量 `undo` 锚点（`before_version_number`、`expected_after_updated_at`、`expected_after_content_sha256`；write_chapter 整章替换顺带改名时另记 `before_title`）。聊天修改卡复用既有的条件版本回滚（`file_version_service.rollback_to_version` + `record_edit_card_undone`；整章替换改名卡在标题未被作者改写且无同级重名时同事务恢复 `before_title`），后续又有编辑时由文件版本历史面板查看或恢复任意旧稿；不再维护独立的 `FileEditOperation` 账本或三方合并撤销接口。正文来源只通过 `author_changes` 帮助模型理解手改，不决定能否改写。
 - **可恢复删除**：`delete_file(id, recursive=false)` 对目标文件（及 `recursive=true` 时的存活子树）执行软删除并统一打上同一 `deleted_at` 时间戳，结果卡返回 `id`、`title`、`file_type`、`restored=false`；作者点击聊天删除卡上的「恢复」调用 `POST /api/v1/files/{file_id}/restore`，在项目排他锁与文件写锁下校验父目录存活及同级重名，按同一 `deleted_at` 恢复该次删除的文件或目录子树（不复活更早单独删除的子项），并通过 `record_delete_card_restored` 将 `restored=true` 写回 `ChatMessage.tool_calls` 供刷新展示与后续轮次历史回放。工作台不单独设侧栏回收站。
 - **正文按章号写入**（`mcp_tools.write_chapter`）：`write_chapter(chapter, title, file_type=draft|script, parent_id?)` 在本项目未删除的
@@ -201,7 +201,7 @@ agent/
 ## 请求与流
 
 1. `apps/server/api/agent.py` 的 `POST /api/v1/agent/stream`：鉴权、项目权限（`verify_project_access`）、按用户限流、
-   会话忙预检、额度预检、原子获取账号任务名额（`core/account_run_limit.py`，每账号最多 1 个，见下）、
+   会话忙预检、额度预检、原子获取账号任务名额（`core/account_run_limit.py`，每账号最多 4 个，见下）、
    预扣一次 AI 对话额度（免费账号同时占用客户端网络的共享额度，同一事务，运行 id 即预约 id，单轮至多退还一次；网络额度用完时 402 `ERR_QUOTA_FREE_NETWORK_DAILY_EXCEEDED`）；用 `SSEStreamPump` 包住 `AgentService.process_stream`，`StreamBillingTracker` 记账每一帧。
    同文件还有 `/stop`（作者停止）、`/runs/status`（这一轮还在不在跑，只读）、`/steer`（运行中插话）、`/suggest`。新增会触发 LLM 的端点必须同时有
    鉴权 + 项目权限 + 成本上限 + 按用户限流（见该文件模块 docstring）。
@@ -233,14 +233,14 @@ agent/
   唯一计费边界是请求是否真正进入供应商模型调用（`services/usage/model_call_guard.py` 在 `reserve_model_call` 通过后、紧贴 `await transport` 之前通过 `services/usage/cost_budget.py` 回调置 `RunOutcome.provider_attempted=True`，含轮前压缩与主循环调用，零反向依赖）以及是否因未恢复的上游模型服务错误终止整轮（`core/llm_failover.py:is_upstream_provider_error` 统一判据 + `FailoverStreamClient.unrecovered_provider_error` 单一终态出口 → `runner` `error_source="model"` → `StreamAdapter` 致命终止置 `RunOutcome.terminal_model_failure=True`；`/v1/responses` 的 `response.failed` SSE 事件在 `runtime/adapters/responses.py` 与 `/v1/chat/completions` 的 `finish_reason == "insufficient_system_resource"` 在 `runtime/adapters/chat_completions.py` 先转换为流内 `openai.APIError` 再抛出，复用既有未出正文自动 failover、会话固定与 `upstream_model_error` 退费链路；`response.incomplete(reason="max_output_tokens")` 原生非致命产出 `ResponseDone(output_capped=True)`，其他原因抛 `ProviderIncompleteResponseError` 按非模型错处理）。
   正常完成（`done` 且无 error）直接计费（特例：经校验的 `ui_action="natural_polish"` 正常完成且真实文件写入证据 `file_written == False` 时，按 `natural_polish_no_change` 退还本次 AI 消息额度并补发 `quota_refunded(kind="no_change")`，真实 `llm_usage` 成本台账与内部 ¥5 每日成本兜底不变，见 [deai-via-agent][n-deai-agent]）；仅 `provider_attempted == False`（进入模型前停止、断线、超时、预检或首次调用成本预检拦截）或 `terminal_model_failure == True`（即使此前已流出部分正文）时退还本轮 AI 消息额度；一旦 `provider_attempted == True` 且非上述上游模型错误终止，纯读取核对、只思考、主动停止、客户端断线、600s 软着陆、780s 墙钟硬超时、发布交接、工具熔断 / `no_progress` / 重复循环 / 模型调用上限 / 输出截断、第 2 次及以后调用撞成本兜底、运行时/本地异常均计 1 轮 AI 消息额度。`produced_output` / `write_succeeded` 仍保留用于 `stop_outcome.saved_output`、时限暂停卡与前端建议门槛。退还实际落库后才发 `quota_refunded`，单轮至多结算一次。
   历史背景见 [error-and-refund][n-refund]、[stop-output-definition][n-output]。
-- 断线续跑（[detach-on-disconnect][n-detach]）：带 `X-Client-Detach-Contract: 1`（且带停止约定头）的请求由 `core/detachable_stream.DetachableStream` 的属主任务迭代响应生成器，HTTP 响应只是订阅者，响应头带 `X-Agent-Detach: 1`。连接断开后丢弃之后的帧，这一轮照常跑到自己的终态：时限、停止、发布交接和计费结算仍是同一个生成器里的同一批分支，连接在与不在结算结果一致；不缓冲、不重放事件。计费日志记 `client_detached` / `detached_after_ms`，`client_disconnected` 只表示这一轮因断线而结束。不带该头的旧标签页、`AGENT_DETACH_ON_DISCONNECT=false`、以及发布交接期间的断线仍是断线即取消。`GET /agent/runs/status` 回答 `running`（本进程里还在跑）/ `busy`（本进程里没有但账号名额还在续租）/ `idle`，前端断线后据此显示「还在后台继续写」并在结束后按历史对账；任何情况下都不自动重发生成请求。lifespan 关闭前 `wait_for_detachable_streams` 等属主任务收尾，到点未结束的取消并按断线结算。
+- 断线续跑（[detach-on-disconnect][n-detach]）：带 `X-Client-Detach-Contract: 1`（且带停止约定头）的请求由 `core/detachable_stream.DetachableStream` 的属主任务迭代响应生成器，HTTP 响应只是订阅者，响应头带 `X-Agent-Detach: 1`。连接断开后丢弃之后的帧，这一轮照常跑到自己的终态：时限、停止、发布交接和计费结算仍是同一个生成器里的同一批分支，连接在与不在结算结果一致；不缓冲、不重放事件。计费日志记 `client_detached` / `detached_after_ms`，`client_disconnected` 只表示这一轮因断线而结束。不带该头的旧标签页、`AGENT_DETACH_ON_DISCONNECT=false`、以及发布交接期间的断线仍是断线即取消。`GET /agent/runs/status` 回答 `running`（本进程里还在跑）/ `busy`（本进程里没有但账号名额还在续租）/ `idle`，同时返回当前账号的运行清单 `runs`，可按 `project_id` 和 `session_id` 筛选。前端断线后据此显示「还在后台继续写」并在结束后按历史对账；任何情况下都不自动重发生成请求。lifespan 关闭前 `wait_for_detachable_streams` 等属主任务收尾，到点未结束的取消并按断线结算。
 - 作者停止走 `POST /agent/stop`（`agent_run_id` 或前端生成的 `client_run_token`，连接在与不在都生效；按标识送来、这一轮还没登记的停止记 60 秒，登记后照办）→ `SSEStreamPump.request_stop()`，连接上先发 `workflow_stopped(user_stopped)`、等保存回执与迟到写工具结果补齐后真实结算计费（若实际退还额度且满足版本/作者保留安全条件则清理本轮空白占位文件，异常记日志不阻塞 `done`），再以实际 `charged=not refund_applied` 与真实移除集过滤后的回执发出 `done`（退还生效时随后发 `quota_refunded`）；未移除的新建空白占位保留在库并在 `done.unwritten_files` 与 `stop_outcome.unwritten_files` 如实列出。停止 / 断线 / 超时的取消路径会把进行中的 `<file>` 捕获补存，并由 `core/round_outcome.py` 写终态。
   [graceful-stop][n-stop]、[abort-flushes-capture][n-flush]、[stop-output-definition][n-output]、[model-error-only-refund][n-model-error-refund]
 - 墙钟时限由 `SSEStreamPump` 执行：到点先发真实超时终态再等生产者收尾。[platform-deadline][n-deadline]、[deadline-terminal][n-deadline2]
 - 发布交接：SIGTERM 后 `core/server_drain.py` 让所有运行立即按时限收尾提醒，`api/agent.py` 把进行中的泵的时限提前到 `AGENT_DRAIN_STOP_AFTER_S`（240 秒），到点以 `ERR_AGENT_SERVER_RESTARTING` 收尾、计费同墙钟超时（`billing_reason=server_restarting`）；lifespan 关闭前等后台退还与终态任务。[deploy-drain][n-drain]
 - 运行中插话：`/agent/steer` 写入 `core/steering.py` 的队列，runner 在边界处消费。入队与「存在未封口的存活 run」原子判定；工作流结束后、保存历史前的那次 drain 起就封口（本 run 不再把引导喂给模型），释放前的兜底 drain 再封一次；之后的 steer 回 404，前端改为下一条普通消息发送。[steering-busy-409][n-steer]
   致命错误（流内 error 事件、`process_stream` 异常）在发 error 帧之前就 drain 并封口。runner 把插话放进 run 输入时累加 `state["steering_delivered"]`（按取出顺序的已交付前缀）；落库的插话行带 `message_metadata = {kind: "steering", consumed_by_model, enqueued_at}`，done / error 终止帧（含停止当场的 done，经 `RunOutcome.unconsumed_steering`）带 `unconsumed_steering: [{id, content}]`，前端提示并提供「放回输入框」，不自动发送。跨轮历史照旧把这些行当普通作者消息回放。[unconsumed-steering][n-unconsumed-steer]
-- 账号任务名额：同一账号所有写作任务（`/agent/stream`）合计最多 1 个，跨项目、会话、设备和进程共享；内部模型调用（含压缩）、工具和 `/steer` 不另占。超限 409 `ERR_ACCOUNT_RUNS_BUSY`，不排队、不自动重试、不扣额；前端把这句话和技能退回输入框。名额在预扣额度前原子获取，每 20 秒续租，90 秒没心跳即失效；`process_stream` 接管后在真正结束时释放（取消路径在残稿补存和会话释放之后），接管前的失败由路由释放。Redis 故障或 staging / production 没配 Redis 时放行，不用进程内计数拒绝请求；首次初始化和数据丢失没有等待窗口。只续租当前任务，不批量写回其他任务，避免已释放任务被旧快照复活。故障恢复和首次混合版本发布期间可能暂时超出 1 个，这是优先保障写作可用性的取舍。[account-two-tasks][n-account-tasks]
+- 账号任务名额：同一账号所有写作任务（`/agent/stream`）合计最多 4 个，跨项目、会话、设备和进程共享；内部模型调用（含压缩）、工具和 `/steer` 不另占。超限 409 `ERR_ACCOUNT_RUNS_BUSY`，不排队、不自动重试、不扣额；前端把这句话和技能退回输入框。名额在预扣额度前原子获取，每 20 秒续租，90 秒没心跳即失效；`process_stream` 接管后在真正结束时释放（取消路径在残稿补存和会话释放之后），接管前的失败由路由释放。Redis 故障或 staging / production 没配 Redis 时放行，不用进程内计数拒绝请求；首次初始化和数据丢失没有等待窗口。只续租当前任务，不批量写回其他任务，避免已释放任务被旧快照复活。故障恢复和首次混合版本发布期间可能暂时超出 4 个，这是优先保障写作可用性的取舍。[account-two-tasks][n-account-tasks]
 - SSE 事件类型见 `core/events.py` 的 `EventType`。
 
 ## 上下文与跨轮记忆
@@ -261,7 +261,7 @@ agent/
 
 ## 工具
 
-工具清单以 `tools/registry.LOOP_TOOL_NAMES` 为准，每一轮在请求里看到的都是同一份（前缀缓存不分裂）；各工具的 JSON Schema 与运行时参数校验统一以 `tools/tool_inputs.py` 的 Pydantic v2 入参模型（`TOOL_INPUT_MODELS`）为单一真相源，由 `export_tool_schema` 剔除 `title`/`$defs`/`anyOf[..., null]` 冗余并保持 `strict_json_schema=False` + `json_repair` + 结构化中文错误 [pydantic-tool-inputs][n-pydantic-tool-inputs]。旧会话历史里调用已删除的工具
+工具清单以 `tools/registry.LOOP_TOOL_NAMES` 为准，工具范围由服务端会话模式与本轮记忆授权共同决定（前缀缓存核对实际工具清单）；各工具的 JSON Schema 与运行时参数校验统一以 `tools/tool_inputs.py` 的 Pydantic v2 入参模型（`TOOL_INPUT_MODELS`）为单一真相源，由 `export_tool_schema` 剔除 `title`/`$defs`/`anyOf[..., null]` 冗余并保持 `strict_json_schema=False` + `json_repair` + 结构化中文错误 [pydantic-tool-inputs][n-pydantic-tool-inputs]。旧会话历史里调用已删除的工具
 （handoff_to_agent / request_clarification / parallel_execute）时，`runtime/tool_executor.py` 返回本地化 `tool_not_found` 结构化错误交还模型而不中断 run。
 create_file 录入本轮作者资料时可传 `source_text`：只接受原始作者消息中的非空连续原文（兼容 CRLF、行尾多余空白与连续空行个数差异，唯一命中时截取对应原始切片保存，禁止改写、跳段拼接或补字段），直接沿用创建路径保存；不与 content 混用、不建正文或文件夹，不覆盖同名旧文件。原文复制不进入待写正文状态；模型仍负责选择资料范围，程序不从自然语言判断意图。
 普通 create_file 建好空文件后返回 `awaiting_body` 与 `next_step`（同条模型回复里并列发出的后续流式 `create_file` 以 `pending_empty_file_unwritten` 顺序化挡回，不计入请求级失败熔断上限）；下一次回复没先以 <file> 写完正文就调用的工具

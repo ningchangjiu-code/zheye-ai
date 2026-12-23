@@ -12,6 +12,7 @@ const isAppleSaveShortcutPlatform = (): boolean => {
 };
 
 interface EditorStatusBarProps {
+  children?: React.ReactNode;
   fileId?: string;
   projectId?: string;
   displayContent: string;
@@ -33,6 +34,7 @@ interface EditorStatusBarProps {
 }
 
 export const EditorStatusBar: React.FC<EditorStatusBarProps> = React.memo(({
+  children,
   fileId,
   projectId,
   displayContent,
@@ -63,7 +65,7 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = React.memo(({
   );
 
   return (
-    <div className="shrink-0 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 border-t border-[hsl(var(--separator-color)/0.7)] bg-[hsl(var(--bg-canvas))]">
+    <div className="fy-editor-status shrink-0 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 border-t border-[hsl(var(--separator-color)/0.7)] bg-[hsl(var(--bg-canvas))]">
       <div className="flex items-center gap-2.5 text-xs text-[hsl(var(--text-secondary))] whitespace-nowrap">
         <span
           data-testid="editor-word-count"
@@ -96,6 +98,7 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = React.memo(({
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-1.5">
+        {children}
         {/* Version history button */}
         {fileId && (
           <button
@@ -105,7 +108,7 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = React.memo(({
             title={t("versions:title")}
           >
             <History size={14} />
-            {t("editor:history")}
+            <span>{t("editor:history")}</span>
           </button>
         )}
 
@@ -135,11 +138,11 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = React.memo(({
             ) : (
               <Sparkles size={14} />
             )}
-            {isFlushingNaturalPolish
+            <span>{isFlushingNaturalPolish
               ? t("editor:naturalPolishWorking")
               : selectedText
                 ? t("editor:naturalPolishSelection")
-                : t("editor:naturalPolish")}
+                : t("editor:naturalPolish")}</span>
           </button>
         )}
 
@@ -179,7 +182,7 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = React.memo(({
           className="max-md:min-h-11 px-2.5 py-1.5 text-xs bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] rounded-lg hover:bg-[hsl(var(--primary-hover))] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 flex items-center gap-1.5 whitespace-nowrap transition-[transform,background-color,opacity] duration-[var(--duration-instant)] ease-[var(--ease-standard)] active:scale-[0.975] motion-reduce:active:scale-100"
         >
           <Save size={14} />
-          {t("editor:save")}
+          <span>{t("editor:save")}</span>
         </button>
       </div>
     </div>

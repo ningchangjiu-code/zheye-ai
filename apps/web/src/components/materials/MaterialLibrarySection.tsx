@@ -81,6 +81,7 @@ export interface MaterialLibrarySectionProps {
   isMobile: boolean;
   showDeleteAction: boolean;
   decomposeQuotaLimit?: number;
+  chapterOnly?: boolean;
   remainingDecompositions: number | null;
   isMaterialsQuotaExhausted: boolean;
   exhaustedMessage: string;
@@ -104,6 +105,7 @@ export function MaterialLibrarySection({
   isMobile,
   showDeleteAction,
   decomposeQuotaLimit,
+  chapterOnly,
   remainingDecompositions,
   isMaterialsQuotaExhausted,
   exhaustedMessage,
@@ -167,7 +169,7 @@ export function MaterialLibrarySection({
         >
           <p className="flex-1 min-w-0 text-sm text-[hsl(var(--text-primary))]">
             {t("materials:trialUsedBanner", {
-              defaultValue: "你已经用掉免费试拆（每个账号 1 次，只拆前 {{chapters}} 章）。开通 Pro 后，每月可以拆解更多参考小说，每本最多 50 万字。",
+              defaultValue: "你已经用掉免费试拆（每个账号 1 次，只拆前 {{chapters}} 章）。开通 Pro 后，每月可以拆解更多参考小说，每本最多 400 万字。",
               chapters: trialMaxChapters,
             })}
             {materials.some((material) => material.status === "failed" || material.status === "completed_with_errors") && (
@@ -225,7 +227,7 @@ export function MaterialLibrarySection({
               onDelete={() => onDelete(material.id)}
               onRetry={
                 // Retrying charges a monthly breakdown: the free trial cannot retry.
-                !hasWorkspaceAccess || isMaterialsQuotaExhausted
+                chapterOnly || !hasWorkspaceAccess || isMaterialsQuotaExhausted
                   ? undefined
                   : () => onRetry(material.id)
               }

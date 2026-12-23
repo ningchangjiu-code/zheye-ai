@@ -21,6 +21,7 @@ const mockGetGoldenFingers = vi.fn();
 const mockGetWorldView = vi.fn();
 const mockRetry = vi.fn();
 const mockExportBreakdown = vi.fn();
+const mockDownloadOriginal = vi.fn();
 const mockGetStatus = vi.fn();
 const materialsConfigState = vi.hoisted(() => ({ relationshipsEnabled: false }));
 const mediaState = vi.hoisted(() => ({ isMobile: false }));
@@ -69,6 +70,7 @@ vi.mock("../../lib/materialsApi", () => ({
     getWorldView: (...a: unknown[]) => mockGetWorldView(...a),
     retry: (...a: unknown[]) => mockRetry(...a),
     exportBreakdown: (...a: unknown[]) => mockExportBreakdown(...a),
+    downloadOriginal: (...a: unknown[]) => mockDownloadOriginal(...a),
   },
 }));
 vi.mock("../../lib/subscriptionApi", async (importOriginal) => ({
@@ -121,6 +123,30 @@ describe("MaterialDetailPage", () => {
   });
 
   describe("Overview, source facts, and trial coverage", () => {
+    it("reads an indexed book and downloads its original when no worker is configured", async () => {
+      mockGetStatus.mockResolvedValue({
+        tier: "free",
+        features: { materials_library_access: true, materials_chapter_only: true },
+      });
+      mockGet.mockResolvedValue(baseMaterial({ status: "indexed", chapters_count: 1 }));
+      renderPage();
+      expect(await screen.findByText(/连接 AI 拆解服务后可继续分析/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "开始 AI 拆解" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "下载原件" }));
+      expect(mockDownloadOriginal).toHaveBeenCalledWith("novel-1", "Novel One");
+      expect(mockExportBreakdown).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: /materials:detail.chapters/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Opening Chapter/ }));
+      expect(await screen.findByText("Chapter body")).toBeInTheDocument();
+    });
+
+    it("starts analysis on an indexed book after the worker connects", async () => {
+      mockGet.mockResolvedValue(baseMaterial({ status: "indexed", chapters_count: 1 }));
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "开始 AI 拆解" }));
+      expect(mockRetry).toHaveBeenCalledWith("novel-1");
+    });
+
     it("opens on a complete overview and exposes only allowlisted source facts", async () => {
       mockGet.mockResolvedValue({
         ...referenceMaterial, author: "林海",

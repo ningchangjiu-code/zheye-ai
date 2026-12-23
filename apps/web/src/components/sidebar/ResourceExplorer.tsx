@@ -32,6 +32,9 @@ import { fileApi, exportApi } from "../../lib/api";
 import { toast } from "../../lib/toast";
 import { flushOpenEditor } from "../../lib/editorSaveTracker";
 import { useFileSearch } from "../../hooks/useFileSearch";
+import { useDraftImport } from "../../hooks/useDraftImport";
+import { UploadProgressBar } from "../UploadProgressBar";
+import type { UploadProgress } from "../../lib/resumableUpload";
 import { useFileTree } from "../../hooks/useFileTree";
 import { inferFolderFileType } from "../../lib/folderTypeMap";
 import { FileVersionHistory } from "../FileVersionHistory";
@@ -62,6 +65,21 @@ const RESOURCE_ICONS: Record<string, LucideIcon> = {
 
 const IMPORTABLE_TEXT_EXTENSIONS = new Set([".txt", ".md", ".json", ".yaml", ".yml", ".csv"]);
 const RECENT_LIMIT = 12;
+
+async function decodeImport(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const bom = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
+    : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : null;
+  for (const encoding of bom ? [bom] : ["utf-8", "gb18030"]) {
+    try {
+      const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+      if (!text.includes("\0")) return text;
+    } catch {
+      // Some Windows text editors save Chinese novels as GBK without a BOM.
+    }
+  }
+  throw new Error(`${file.name} 无法识别文本编码，请另存为 UTF-8 后重试。`);
+}
 
 const STATUS_LABELS = {
   canon: ["正式设定", "Canon"],
@@ -465,6 +483,8 @@ const ProjectExplorer: React.FC<ResourceExplorerProps> = ({ className = "", view
   const [moveItems, setMoveItems] = useState<FileTreeNode[]>([]);
   const [moveTargetId, setMoveTargetId] = useState("");
   const [moving, setMoving] = useState(false);
+  const [progress, setProgress] = useState<UploadProgress>();
+  const { importFiles, progress: draftProgress } = useDraftImport();
   const [importBusy, setImportBusy] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -832,9 +852,7 @@ const ProjectExplorer: React.FC<ResourceExplorerProps> = ({ className = "", view
     setDraggingId(null);
   };
 
-  const importFolder = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
+  const importFolder = async (files: File[]) => {
     if (!currentProjectId || files.length === 0) return;
     setImportBusy(true);
     try {
@@ -847,38 +865,53 @@ const ProjectExplorer: React.FC<ResourceExplorerProps> = ({ className = "", view
       }
       const entries = await Promise.all(textFiles.map(async (file) => ({
         path: file.webkitRelativePath || file.name,
-        content: new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()),
+        content: await decodeImport(file),
         file_type: mode === "chapters" ? chapterType : "document",
       })));
       if (entries.length === 0) {
         toast.info(t("editor:resourceExplorer.noImportableFiles"));
         return;
       }
-      await resourceExplorerApi.importTree(currentProjectId, mode === "chapters" ? chapterRoot?.id ?? null : null, entries);
+      await resourceExplorerApi.importTree(currentProjectId, mode === "chapters" ? chapterRoot?.id ?? null : null, entries, setProgress);
       await loadData(false);
       if (textFiles.length < files.length) toast.info(t("editor:resourceExplorer.importSkipped", { count: files.length - textFiles.length }));
       toast.success(t("editor:resourceExplorer.imported", { count: entries.length }));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("editor:resourceExplorer.importFailed"));
     } finally {
+      setProgress(undefined);
       setImportBusy(false);
     }
   };
 
-  const importZip = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const importSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!file || !currentProjectId) return;
+    if (!files.length || !currentProjectId) return;
+    const archives = files.filter(file => file.name.toLowerCase().endsWith(".zip"));
+    if (archives.length && files.length > 1) {
+      toast.info(english ? "Choose a single ZIP or multiple text files." : "请选择一个 ZIP 压缩包，或多个文本文件。");
+      return;
+    }
+    if (!archives.length && (mode !== "chapters" || chapterType !== "draft")) {
+      return importFolder(files);
+    }
     setImportBusy(true);
     try {
+      if (!archives.length) {
+        await importFiles(currentProjectId, files, "chapter_explorer");
+        await loadData(false);
+        return;
+      }
       const targetParentId = mode === "chapters" ? chapterRoot?.id ?? null : null;
       const defaultFileType = mode === "chapters" ? chapterType : "document";
-      const response = await resourceExplorerApi.importZip(currentProjectId, file, targetParentId, defaultFileType);
+      const response = await resourceExplorerApi.importZip(currentProjectId, archives[0], targetParentId, defaultFileType, setProgress);
       await loadData(false);
       toast.success(t("editor:resourceExplorer.imported", { count: response.files.length }));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("editor:resourceExplorer.importFailed"));
     } finally {
+      setProgress(undefined);
       setImportBusy(false);
     }
   };
@@ -1004,9 +1037,13 @@ const ProjectExplorer: React.FC<ResourceExplorerProps> = ({ className = "", view
         type="file"
         multiple
         className="hidden"
-        onChange={importFolder}
+        onChange={event => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          void importFolder(files);
+        }}
       />
-      <input ref={zipInputRef} type="file" accept=".zip,application/zip" className="hidden" onChange={importZip} />
+      <input ref={zipInputRef} type="file" accept=".txt,.md,.zip,application/zip" multiple className="hidden" onChange={importSelected} />
 
       <header className="fy-resource-header">
         {!view && !showTrash && (
@@ -1168,7 +1205,8 @@ const ProjectExplorer: React.FC<ResourceExplorerProps> = ({ className = "", view
         )}
       </div>
 
-      {importBusy && <div role="status" className="shrink-0 border-t border-[hsl(var(--separator-color))] px-3 py-1.5 text-[10px] text-[hsl(var(--text-secondary))]">{t("editor:resourceExplorer.importing")}</div>}
+      <UploadProgressBar progress={progress ?? draftProgress} />
+      {importBusy && !progress && !draftProgress && <div role="status" className="shrink-0 border-t border-[hsl(var(--separator-color))] px-3 py-1.5 text-[10px] text-[hsl(var(--text-secondary))]">{t("editor:resourceExplorer.importing")}</div>}
 
       {newResource && (
         <Modal

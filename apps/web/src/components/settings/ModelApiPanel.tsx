@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { authApi, type ModelConnectionPreferences } from "../../lib/api";
 import { handleApiError } from "../../lib/errorHandler";
+import { useContext } from "react";
+import { DraftScope } from "../../hooks/useThreadDraftItems";
 import { chooseModel, catalogKey, selectedOption } from "../../lib/modelSelection";
 import { Button } from "../ui/Button";
 
@@ -54,7 +56,8 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
   const [draft, setDraft] = useState<FormState | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [manualModel, setManualModel] = useState(false);
-  const [initialChoice] = useState(() => selectedOption(queryClient));
+  const session = useContext(DraftScope)?.session;
+  const [initialChoice] = useState(() => selectedOption(queryClient, session));
   const [editing, setEditing] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const query = useQuery({
@@ -76,7 +79,7 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
 
   function installCatalog(value: ModelConnectionPreferences) {
     queryClient.setQueryData(catalogKey, value);
-    chooseModel(queryClient, value.profiles?.[0] ?? value.deployed?.[0]);
+    chooseModel(queryClient, value.profiles?.[0] ?? value.deployed?.[0], undefined, session);
     setEditing(value.active_id ?? undefined);
     setDraft(null);
     setShowKey(false);

@@ -36,6 +36,12 @@ function getMaterialStatusPresentation(
   t: (key: string, options?: { defaultValue?: string }) => string,
 ): StatusPresentation {
   switch (status) {
+    case "indexed":
+      return {
+        icon: <FileText className="w-3.5 h-3.5" aria-hidden="true" />,
+        text: t("materials:chapterOnly.indexed", { defaultValue: "已分章" }),
+        variant: "info",
+      };
     case "completed":
       return {
         icon: <CheckCircle className="w-3.5 h-3.5" aria-hidden="true" />,
@@ -82,7 +88,7 @@ export function MaterialCard({
     Boolean(onRetry) &&
     (material.status === "failed" || material.status === "completed_with_errors");
   const showChapterCount =
-    material.status === "completed" || material.status === "completed_with_errors";
+    material.status === "indexed" || material.status === "completed" || material.status === "completed_with_errors";
   const openMaterialLabel = `${t("materials:viewMaterialDetail", {
     defaultValue: "查看素材详情",
   })}: ${material.title}`;

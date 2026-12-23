@@ -3,8 +3,8 @@ Quota Service - Manages usage quotas and limits.
 
 All quota operations use atomic database updates to prevent race conditions.
 """
-import threading
 import os
+import threading
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -265,6 +265,10 @@ class QuotaService:
         if raw is not None:
             return raw.strip().lower() in {"1", "true", "yes", "on"}
         return True
+
+    def materials_chapter_only(self) -> bool:
+        """Personal installs without an ingestion worker can still read and keep a TXT."""
+        return self._creative_mode_unlimited() and not os.getenv("PREFECT_API_URL", "").strip()
 
     def get_ai_conversation_limit(self, plan: SubscriptionPlan | None) -> int:
         """Daily AI conversation limit (-1 = unlimited) for checks, charges and quota views."""

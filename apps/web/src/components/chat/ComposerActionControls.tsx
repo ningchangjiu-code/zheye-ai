@@ -17,7 +17,6 @@ interface ComposerActionControlsProps {
   steerPending: boolean;
   hasCancelHandler: boolean;
   isStopping: boolean;
-  stopArmed: boolean;
   stopButtonLabel: string;
   onVoiceResult: (text: string) => void;
   onSteer: () => void;
@@ -37,7 +36,6 @@ export const ComposerActionControls: React.FC<ComposerActionControlsProps> = ({
   steerPending,
   hasCancelHandler,
   isStopping,
-  stopArmed,
   stopButtonLabel,
   onVoiceResult,
   onSteer,
@@ -70,7 +68,7 @@ export const ComposerActionControls: React.FC<ComposerActionControlsProps> = ({
       <ModelPicker sessionId={modelSessionId} isMobile={isMobile} />
 
       <div className="flex items-center gap-1.5">
-        {steerActive && input.trim() ? (
+        {steerActive && input.trim() && (
           <button
             onClick={onSteer}
             disabled={!input.trim() || steerPending || inputTooLong}
@@ -81,15 +79,16 @@ export const ComposerActionControls: React.FC<ComposerActionControlsProps> = ({
           >
             <Send key="steer-icon" size={15} className="motion-icon-pop" />
           </button>
-        ) : hasCancelHandler && effectiveSendDisabled ? (
+        )}
+        {hasCancelHandler ? (
           <button
             onClick={onCancel}
-            // While arming the button stays clickable (aria-disabled) so a press gets an answer.
+            type="button"
             disabled={isStopping}
-            aria-disabled={!stopArmed || isStopping}
+            aria-disabled={isStopping}
             className={`shrink-0 flex items-center justify-center rounded-full transition-[transform,background-color,color] duration-[var(--duration-instant)] ease-[var(--ease-standard)] active:scale-[0.95] motion-reduce:active:scale-100 focus-visible:outline-none ${
-              !stopArmed || isStopping
-                ? // Muted while arming: secondary ink on the tertiary fill, hairline ring.
+              isStopping
+                ?
                   "bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] shadow-[inset_0_0_0_1px_hsl(var(--border-color))] cursor-not-allowed focus-visible:shadow-[0_0_0_2px_hsl(var(--bg-secondary)),_0_0_0_4px_hsl(var(--accent-primary))]"
                 : // Same solid danger colors as ui/Button's danger variant.
                   "bg-[hsl(var(--danger-solid))] text-[hsl(var(--primary-foreground))] hover:bg-[hsl(var(--danger-hover))] focus-visible:shadow-[0_0_0_2px_hsl(var(--bg-secondary)),_0_0_0_4px_hsl(var(--error))]"

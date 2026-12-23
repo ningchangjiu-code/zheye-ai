@@ -1,4 +1,14 @@
 {
+  "chapterOnly": {
+    "formats": "TXT de até 20 MB, 4.000.000 de caracteres e 3.000 capítulos. Textos longos sem títulos são divididos em seções.",
+    "subtitle": "Envie um TXT para ler por capítulo e baixar o original. A análise por IA está offline.",
+    "upload": "Enviar e dividir em capítulos",
+    "indexed": "Capítulos prontos",
+    "download": "Baixar original",
+    "offline": "Abra um capítulo para ler. A análise por IA ficará disponível quando o serviço estiver conectado.",
+    "ready": "Abra um capítulo para ler o original.",
+    "start": "Iniciar análise por IA"
+  },
   "title": "Materiais",
   "description": "Envie livros de referência e extraia resumos de capítulos, personagens e construção de mundo",
   "teaserTitle": "Envie livros de referência e extraia instantaneamente resumos de capítulos, personagens e construção de mundo",
@@ -40,10 +50,13 @@
     "failed": "Falhou"
   },
   "uploadModal": {
+    "pause": "Pausar envio",
+    "resume": "Retomar envio",
+    "paused": "Pausado em {{percent}}%. Selecione o mesmo arquivo em até 24 horas para continuar.",
     "title": "Enviar livro",
     "selectFile": "Selecionar arquivo",
     "clickToSelect": "Clique para selecionar um arquivo",
-    "supportedFormats": "Apenas .txt, até 20MB e 500.000 caracteres (com títulos de capítulo para obras longas, ou histórias curtas de até 30.000 caracteres sem títulos)",
+    "supportedFormats": "Apenas .txt, até 20MB e 4.000.000 caracteres (com títulos de capítulo para obras longas, ou histórias curtas de até 30.000 caracteres sem títulos)",
     "trialSupportedFormats": "Apenas .txt, até 20MB (obras com capítulos ou histórias curtas); os primeiros {{chapters}} capítulos devem somar no máximo {{characters}} caracteres",
     "titleLabel": "Título do livro",
     "titlePlaceholder": "Deixe em branco para usar o nome do arquivo",
@@ -54,8 +67,8 @@
       "invalidType": "Apenas arquivos .txt são compatíveis",
       "tooLarge": "O arquivo passa de 20MB. Divida-o e envie novamente.",
       "trialTooLarge": "O arquivo passa de 20MB. O teste gratuito analisa apenas os primeiros {{chapters}} capítulos, então você pode manter só esses e enviar novamente.",
-      "tooManyCharacters": "O texto passa de 500.000 caracteres. Divida-o e envie novamente.",
-      "tooManyCharactersCounted": "Este livro tem cerca de {{chars}} caracteres, acima do limite de 500.000 caracteres. Divida-o e envie novamente.",
+      "tooManyCharacters": "O texto passa de 4.000.000 caracteres. Divida-o e envie novamente.",
+      "tooManyCharactersCounted": "Este livro tem cerca de {{chars}} caracteres, acima do limite de 4.000.000 caracteres. Divida-o e envie novamente.",
       "trialTooManyCharacters": "Os primeiros {{chapters}} capítulos têm cerca de {{chars}} caracteres, acima do limite de {{limit}} do teste gratuito. Encurte-os e envie novamente, ou ative o Pro."
     }
   },
@@ -239,12 +252,12 @@
   },
   "trialStart": "Teste grátis os primeiros {{chapters}} capítulos",
   "trialUploadNote": "O teste gratuito vale uma única vez por conta. Um envio concluído consome o teste, e uma falha posterior ou exclusão do livro não o restaura. Envie o livro inteiro; apenas os primeiros {{chapters}} capítulos serão analisados, até {{characters}} caracteres no total.",
-  "trialUsedBanner": "Você já usou seu teste gratuito (uma vez por conta, apenas os primeiros {{chapters}} capítulos). Com o Pro você pode analisar mais livros de referência todo mês, com até 500.000 caracteres cada.",
+  "trialUsedBanner": "Você já usou seu teste gratuito (uma vez por conta, apenas os primeiros {{chapters}} capítulos). Com o Pro você pode analisar mais livros de referência todo mês, com até 4.000.000 caracteres cada.",
   "trialSelectionCut": "Este livro tem {{total}} capítulos. O teste gratuito analisa apenas os primeiros {{chapters}}; os últimos {{rest}} são ignorados.",
   "trialSelectionAll": "Este livro tem {{total}} capítulos; todos serão analisados.",
   "trialBookNote": "Teste gratuito: primeiros {{chapters}} de {{total}} capítulos",
   "trialUsedEmptyTitle": "Você já usou o teste gratuito",
-  "trialUsedEmptyBody": "Com o Pro você pode analisar livros de referência todo mês, com até 500.000 caracteres cada, e citar seus personagens, ambientações e resumos de capítulos enquanto escreve.",
+  "trialUsedEmptyBody": "Com o Pro você pode analisar livros de referência todo mês, com até 4.000.000 caracteres cada, e citar seus personagens, ambientações e resumos de capítulos enquanto escreve.",
   "teaserExampleSource": "Exemplo de análise · Jiutian Zhanshen Jue · Xiao Zhiliao · 3 primeiros capítulos",
   "trialLimits": "Uma vez por conta: os primeiros {{chapters}} capítulos, até {{characters}} caracteres no total. Um envio concluído consome o seu teste.",
   "trialIncomplete": "Este teste não foi concluído totalmente. O que foi analisado continua disponível; o teste não é restaurado. Ative o Pro para continuar.",

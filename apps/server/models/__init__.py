@@ -97,6 +97,7 @@ from .referral import (
     UserStats,
 )
 from .refresh_token import RefreshTokenRecord
+from .resumable_upload import ResumableUpload, UploadChunk
 from .skill import UserSkill
 from .skill_resource import SkillResource
 from .subscription import (
@@ -138,6 +139,8 @@ __all__ = [
     "ChatMessage",
     "ChatMessageArchive",
     "ChatAttachment",
+    "ResumableUpload",
+    "UploadChunk",
     "ChatMessageUxSummary",
     "SystemPromptConfig",
     # File models

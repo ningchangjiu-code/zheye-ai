@@ -151,6 +151,19 @@ describe('SimpleEditor', () => {
     vi.useRealTimers();
   });
 
+  it('renders the unsaved resource as Markdown without replacing its editable source', async () => {
+    render(<StatefulEditor fileType="character" />);
+    const markdown = '# 林岚\n\n> 守塔人\n\n| 年份 | 动作 |\n|---|---|\n| 1996 | 赴任 |\n\n![地图](/map.png)';
+    fireEvent.change(getBody(), { target: { value: markdown } });
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown 预览' }));
+    expect(await screen.findByRole('heading', { name: '林岚' }, { timeout: 12000 })).toBeVisible();
+    expect(screen.getByRole('table')).toHaveTextContent('赴任');
+    expect(screen.getByRole('img', { name: '地图' })).toHaveAttribute('src', '/map.png');
+    fireEvent.click(screen.getByRole('button', { name: '编辑源码' }));
+    expect(getBody()).toBeVisible();
+    expect(getBody()).toHaveValue(markdown);
+  });
+
   it('answers a newly opened preview with the current unsaved text and removes its listener', () => {
     const result = render(<StatefulEditor />);
     fireEvent.change(getBody(), { target: { value: '未保存的新正文' } });

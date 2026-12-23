@@ -19,6 +19,7 @@ import { AnimatedCollapse } from "../ui/AnimatedCollapse";
 import type { FileTreeNode } from "../../types";
 import { useFileSearch, type FileSearchResult } from "../../hooks/useFileSearch";
 import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
+import { UploadProgressBar } from "../UploadProgressBar";
 import { DRAFT_IMPORT_ACCEPT, useDraftImport } from "../../hooks/useDraftImport";
 import { getCreateFileType, isMaterialFolder, useFileTree } from "../../hooks/useFileTree";
 import { useFileSearchContext } from "../../contexts/FileSearchContext";
@@ -266,7 +267,7 @@ const FileTreePaneInner: React.FC<{
   const {
     currentProjectId, selectedItem, triggerFileTreeRefresh, activeProjectIdRef, mountedRef,
     tree, loading, isInitialLoad, loadError, expandedFolders, isCreating, newItemName, setNewItemName,
-    newItemType, pendingDelete, setPendingDelete, deletingFile, isUploading, uploadError, fileInputRef,
+    newItemType, pendingDelete, setPendingDelete, deletingFile, isUploading, uploadProgress, uploadError, fileInputRef,
     loadData, toggleFolder, handleSelect, startCreate, cancelCreate, handleCreate, handleDelete,
     handleConfirmDelete, getPlaceholder, triggerUpload, handleFileUpload,
   } = useFileTree({
@@ -283,7 +284,7 @@ const FileTreePaneInner: React.FC<{
   }, [tree]);
 
   // Desktop draft import
-  const { importFiles: importDrafts, isImporting: isImportingDrafts } = useDraftImport();
+  const { importFiles: importDrafts, isImporting: isImportingDrafts, progress: draftProgress } = useDraftImport();
   const draftFileInputRef = useRef<HTMLInputElement>(null);
 
   // Mobile local focus state + search query state
@@ -824,7 +825,8 @@ const FileTreePaneInner: React.FC<{
           {uploadError}
         </div>
       )}
-      {isMobileVariant && isUploading && (
+      <UploadProgressBar progress={uploadProgress ?? draftProgress} />
+      {isMobileVariant && isUploading && !uploadProgress && (
         <div className="mx-3 mt-2 px-3 py-2 bg-[hsl(var(--accent-primary)/0.1)] border border-[hsl(var(--accent-primary)/0.3)] rounded text-[hsl(var(--accent-primary))] text-xs">
           {t("editor:fileTree.uploading")}
         </div>

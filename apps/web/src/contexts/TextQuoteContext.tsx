@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import { useThreadDraftItems } from "../hooks/useThreadDraftItems";
+import React, { createContext, useContext, useCallback, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type { TextQuote } from '../types';
 
@@ -23,7 +24,7 @@ export interface TextQuoteContextType {
 const TextQuoteContext = createContext<TextQuoteContextType | undefined>(undefined);
 
 export const TextQuoteProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [quotes, setQuotes] = useState<TextQuote[]>([]);
+  const [quotes, setQuotes] = useThreadDraftItems<TextQuote>("quotes");
   const quotesRef = useRef<TextQuote[]>(quotes);
 
   useEffect(() => {
@@ -54,7 +55,7 @@ export const TextQuoteProvider: React.FC<{ children: ReactNode }> = ({ children 
     quotesRef.current = next;
     setQuotes(next);
     return true;
-  }, []);
+  }, [setQuotes]);
 
   // Remove a quote
   const removeQuote = useCallback((id: string) => {
@@ -63,13 +64,13 @@ export const TextQuoteProvider: React.FC<{ children: ReactNode }> = ({ children 
       quotesRef.current = next;
       return next;
     });
-  }, []);
+  }, [setQuotes]);
 
   // Clear all quotes
   const clearQuotes = useCallback(() => {
     quotesRef.current = [];
     setQuotes([]);
-  }, []);
+  }, [setQuotes]);
 
   const value: TextQuoteContextType = {
     quotes,

@@ -189,6 +189,14 @@ class ProjectOperations:
             "notes": notes,
         }
         normalized_updates = normalize_project_status_payload(raw_updates)
+        # Compare only fields being replaced. Appending notes already merges
+        # with current state under this lock; unrelated changes are independent.
+        snapshot = getattr(self.request_context, "project_snapshot", None)
+        written_fields = [key for key, value in raw_updates.items() if value is not None and key != "notes"]
+        if title is not None:
+            written_fields.append("name")
+        if snapshot and any(key in snapshot and snapshot[key] != getattr(project, key) for key in written_fields):
+            raise ValueError("本轮期间其他对话或作者已更新此项记忆，未覆盖最新内容。请先确认新版本。")
 
         for field_name, raw_value in raw_updates.items():
             if raw_value is not None:
@@ -205,7 +213,10 @@ class ProjectOperations:
         if has_status_fields or title_result.get("project_name_updated"):
             # Update timestamp
             project.updated_at = utcnow()
+            committed = {key: getattr(project, key) for key in written_fields}
             self.session.commit()
+            if snapshot:
+                snapshot.update(committed)
             self.session.refresh(project)
         else:
             # Nothing to write, but the FOR UPDATE above must not outlive this call: the request

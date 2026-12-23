@@ -13,7 +13,7 @@ export interface MaterialDetailHeaderProps {
   isMobile: boolean;
   isExporting: boolean;
   onBack: () => void;
-  onExport: () => void;
+  onExport: (original: boolean) => void;
 }
 
 export function MaterialDetailHeader({
@@ -25,7 +25,9 @@ export function MaterialDetailHeader({
 }: MaterialDetailHeaderProps) {
   const { t } = useTranslation(["materials", "common"]);
   const isExportDisabled = isActiveMaterialStatus(material.status);
-  const exportLabel = t("materials:export.button", { defaultValue: "导出拆解（TXT）" });
+  const indexed = material.status === "indexed";
+  const originalLabel = t("materials:chapterOnly.download", { defaultValue: "下载原件" });
+  const exportLabel = indexed ? originalLabel : t("materials:export.button", { defaultValue: "导出拆解（TXT）" });
   const exportDisabledTitle = isExportDisabled
     ? t("materials:export.unavailableWhileProcessing", { defaultValue: "拆解完成后可导出" })
     : undefined;
@@ -54,13 +56,23 @@ export function MaterialDetailHeader({
           </div>
         </div>
         <div className="flex shrink-0 items-center">
+          {!indexed && material.source_meta?.has_indexed_source && (
+            <Button
+              variant="ghost"
+              size={isMobile ? "touch" : "sm"}
+              onClick={() => onExport(true)}
+              disabled={isExporting}
+            >
+              {originalLabel}
+            </Button>
+          )}
           {isMobile ? (
             <IconButton
               size="touch"
               label={exportLabel}
               title={exportDisabledTitle ?? exportLabel}
               icon={isExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-              onClick={onExport}
+              onClick={() => onExport(indexed)}
               disabled={isExportDisabled || isExporting}
               aria-busy={isExporting || undefined}
             />
@@ -68,7 +80,7 @@ export function MaterialDetailHeader({
             <Button
               variant="secondary"
               size="sm"
-              onClick={onExport}
+              onClick={() => onExport(indexed)}
               isLoading={isExporting}
               disabled={isExportDisabled}
               title={exportDisabledTitle}
@@ -87,6 +99,7 @@ export function MaterialDetailHeader({
 export interface MaterialStatusBannerProps {
   material: MaterialNovel;
   canRetry: boolean;
+  chapterOnly: boolean;
   isRetrying: boolean;
   isMobile: boolean;
   onRetry: () => void;
@@ -95,11 +108,29 @@ export interface MaterialStatusBannerProps {
 export function MaterialStatusBanner({
   material,
   canRetry,
+  chapterOnly,
   isRetrying,
   isMobile,
   onRetry,
 }: MaterialStatusBannerProps) {
   const { t } = useTranslation(["materials", "common"]);
+
+  if (material.status === "indexed") {
+    return (
+      <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[hsl(var(--separator-color))] px-4 py-2 text-sm text-[hsl(var(--text-secondary))]">
+        <span className="flex-1">
+          {chapterOnly
+            ? t("materials:chapterOnly.offline", { defaultValue: "已分章，可从目录阅读原文。连接 AI 拆解服务后可继续分析。" })
+            : t("materials:chapterOnly.ready", { defaultValue: "已分章，可从目录阅读原文。" })}
+        </span>
+        {canRetry && (
+          <Button variant="secondary" size={isMobile ? "touch" : "sm"} onClick={onRetry} isLoading={isRetrying}>
+            {t("materials:chapterOnly.start", { defaultValue: "开始 AI 拆解" })}
+          </Button>
+        )}
+      </div>
+    );
+  }
 
   if (material.status !== "failed" && material.status !== "completed_with_errors") {
     return null;

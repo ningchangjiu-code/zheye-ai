@@ -1,4 +1,14 @@
 {
+  "chapterOnly": {
+    "formats": "TXT hingga 20 MB, 4.000.000 karakter dan 3.000 bab. Teks panjang tanpa judul bab dibagi otomatis.",
+    "subtitle": "Unggah TXT untuk membaca per bab dan mengunduh berkas asli. Layanan analisis AI belum terhubung.",
+    "upload": "Unggah dan bagi per bab",
+    "indexed": "Bab siap dibaca",
+    "download": "Unduh berkas asli",
+    "offline": "Buka bab untuk membaca naskah asli. Analisis AI tersedia setelah layanan terhubung.",
+    "ready": "Buka bab untuk membaca naskah asli.",
+    "start": "Mulai analisis AI"
+  },
   "title": "Referensi",
   "description": "Unggah novel referensi untuk mengekstrak ringkasan bab, karakter, dan dunia cerita",
   "teaserTitle": "Unggah novel referensi dan ekstrak ringkasan bab, karakter, serta dunia cerita secara instan",
@@ -40,10 +50,13 @@
     "failed": "Gagal"
   },
   "uploadModal": {
+    "pause": "Jeda unggahan",
+    "resume": "Lanjutkan unggahan",
+    "paused": "Dijeda pada {{percent}}%. Pilih berkas yang sama dalam 24 jam untuk melanjutkan.",
     "title": "Unggah Novel",
     "selectFile": "Pilih File",
     "clickToSelect": "Klik untuk memilih file",
-    "supportedFormats": "Hanya .txt, maks. 20MB dan 500.000 karakter (dengan judul bab untuk novel panjang, atau cerpen utuh hingga 30.000 karakter tanpa judul bab)",
+    "supportedFormats": "Hanya .txt, maks. 20MB dan 4.000.000 karakter (dengan judul bab untuk novel panjang, atau cerpen utuh hingga 30.000 karakter tanpa judul bab)",
     "trialSupportedFormats": "Hanya .txt, maks. 20MB (novel berbab atau cerpen utuh); {{chapters}} bab pertama tidak boleh melebihi {{characters}} karakter",
     "titleLabel": "Judul novel",
     "titlePlaceholder": "Biarkan kosong untuk menggunakan nama file",
@@ -54,8 +67,8 @@
       "invalidType": "Hanya file .txt yang didukung",
       "tooLarge": "Ukuran file melebihi 20MB. Pecah file lalu unggah kembali.",
       "trialTooLarge": "Ukuran file melebihi 20MB. Uji coba gratis hanya membedah {{chapters}} bab pertama, jadi Anda bisa menyisakan bab tersebut saja lalu unggah kembali.",
-      "tooManyCharacters": "Teks melebihi 500.000 karakter. Pecah file lalu unggah kembali.",
-      "tooManyCharactersCounted": "Buku ini memiliki sekitar {{chars}} karakter, melebihi batas 500.000 karakter. Pecah file lalu unggah kembali.",
+      "tooManyCharacters": "Teks melebihi 4.000.000 karakter. Pecah file lalu unggah kembali.",
+      "tooManyCharactersCounted": "Buku ini memiliki sekitar {{chars}} karakter, melebihi batas 4.000.000 karakter. Pecah file lalu unggah kembali.",
       "trialTooManyCharacters": "{{chapters}} bab pertama memiliki sekitar {{chars}} karakter, melebihi batas uji coba gratis sebesar {{limit}}. Persingkat teks lalu unggah kembali, atau upgrade ke Pro."
     }
   },
@@ -239,12 +252,12 @@
   },
   "trialStart": "Coba gratis {{chapters}} bab pertama",
   "trialUploadNote": "Uji coba gratis berlaku satu kali per akun. Pengiriman yang berhasil langsung memakai kuota ini, dan kegagalan berikutnya atau penghapusan buku tidak mengembalikannya. Unggah buku utuh; hanya {{chapters}} bab pertama yang dibedah, maksimal total {{characters}} karakter.",
-  "trialUsedBanner": "Anda telah menggunakan uji coba gratis (satu kali per akun, hanya {{chapters}} bab pertama). Dengan Pro, Anda dapat membedah lebih banyak novel referensi tiap bulan hingga 500.000 karakter per buku.",
+  "trialUsedBanner": "Anda telah menggunakan uji coba gratis (satu kali per akun, hanya {{chapters}} bab pertama). Dengan Pro, Anda dapat membedah lebih banyak novel referensi tiap bulan hingga 4.000.000 karakter per buku.",
   "trialSelectionCut": "Buku ini memiliki {{total}} bab. Uji coba gratis hanya membedah {{chapters}} bab pertama; {{rest}} bab terakhir dilewati.",
   "trialSelectionAll": "Buku ini memiliki {{total}} bab; semuanya akan dibedah.",
   "trialBookNote": "Uji coba gratis: {{chapters}} bab pertama dari {{total}} bab",
   "trialUsedEmptyTitle": "Anda sudah menggunakan uji coba gratis",
-  "trialUsedEmptyBody": "Dengan Pro, Anda dapat membedah novel referensi setiap bulan hingga 500.000 karakter per buku, lalu merujuk karakter, latar, dan ringkasan babnya saat menulis.",
+  "trialUsedEmptyBody": "Dengan Pro, Anda dapat membedah novel referensi setiap bulan hingga 4.000.000 karakter per buku, lalu merujuk karakter, latar, dan ringkasan babnya saat menulis.",
   "teaserExampleSource": "Contoh bedah novel · Jiutian Zhanshen Jue · Xiao Zhiliao · 3 bab pertama",
   "trialLimits": "Satu kali per akun: {{chapters}} bab pertama, maksimal total {{characters}} karakter. Pengiriman yang berhasil langsung menggunakan uji coba Anda.",
   "trialIncomplete": "Uji coba ini tidak selesai sepenuhnya. Bagian yang sudah dibedah tetap dapat diakses; kuota uji coba tidak dikembalikan. Upgrade ke Pro untuk melanjutkan.",

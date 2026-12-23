@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_DOCUMENTS = 150
-MAX_TEXT_CHARS = 4_000_000
+MAX_TEXT_CHARS = 10_000_000
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 TEXT_TYPES = {".txt", ".md", ".markdown", ".json", ".csv", ".log", ".yaml", ".yml"}
@@ -29,7 +29,7 @@ class Document:
     mime_type: str | None = None
 
 
-def _text(payload: bytes) -> str:
+def decode_text(payload: bytes) -> str:
     for codec in ("utf-8-sig", "utf-16", "gb18030"):
         if codec == "utf-16" and not payload.startswith((b"\xff\xfe", b"\xfe\xff")):
             continue
@@ -86,7 +86,7 @@ def _pdf(payload: bytes) -> str:
             text = page.extract_text() or ""
             total += len(text)
             if total > MAX_TEXT_CHARS:
-                raise ValueError("PDF 正文超过 400 万字符。")
+                raise ValueError("PDF 正文超过 1000 万字符。")
             pages.append(text)
     except ValueError:
         raise
@@ -114,7 +114,7 @@ def _document(path: str, payload: bytes) -> Document:
     readers = {".pdf": _pdf, ".docx": _word, ".doc": _legacy_word}
     if suffix not in DOC_TYPES:
         raise ValueError("不支持此格式。请上传图片、Word、PDF、文本或 ZIP。")
-    content = readers.get(suffix, _text)(payload)
+    content = readers.get(suffix, decode_text)(payload)
     if "\0" in content or not content.strip():
         raise ValueError("文件为空或包含无法识别的二进制数据。")
     return Document(path, content)
@@ -169,7 +169,7 @@ def parse_upload(filename: str, payload: bytes) -> tuple[list[Document], list[st
         image_count += int(bool(item.image))
         image_bytes += len(item.image or b"")
         if len(documents) > MAX_DOCUMENTS or chars > MAX_TEXT_CHARS:
-            raise ValueError("解压后超过 150 份文件或 400 万字符，请拆分上传。")
+            raise ValueError("解压后超过 150 份文件或 1000 万字符，请拆分上传。")
         if image_count > MAX_IMAGES or image_bytes > MAX_IMAGE_BYTES:
             raise ValueError("每次最多上传 8 张静态图片，图片合计不超过 12 MB。")
     if not documents:

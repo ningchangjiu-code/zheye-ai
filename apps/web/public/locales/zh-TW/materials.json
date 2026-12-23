@@ -1,4 +1,14 @@
 {
+  "chapterOnly": {
+    "formats": "TXT 檔案，最多 20 MB、400 萬字、3,000 章。無章節標題的長文會自動分節。",
+    "subtitle": "上傳 TXT 自動分章，保留原檔供閱讀和下載。AI 拆解服務暫未連線。",
+    "upload": "上傳並分章",
+    "indexed": "已分章",
+    "download": "下載原檔",
+    "offline": "已分章，可從目錄閱讀原文。連線 AI 拆解服務後可繼續分析。",
+    "ready": "已分章，可從目錄閱讀原文。",
+    "start": "開始 AI 拆解"
+  },
   "title": "素材庫",
   "description": "上傳參考小說，拆解出章節梗概、角色與世界觀",
   "teaserTitle": "上傳參考小說，一鍵拆解出章節梗概、角色與世界觀",
@@ -40,10 +50,13 @@
     "failed": "拆解失敗"
   },
   "uploadModal": {
+    "pause": "暫停上傳",
+    "resume": "繼續上傳",
+    "paused": "已暫停 · {{percent}}%。24 小時內重新選擇同一檔案可續傳。",
     "title": "上傳小說",
     "selectFile": "選擇檔案",
     "clickToSelect": "點選選擇檔案",
-    "supportedFormats": "僅支援 .txt，不超過 20MB、50 萬字；支援長篇分章或 3 萬字內短篇直接上傳",
+    "supportedFormats": "TXT 檔案，最多 20 MB、400 萬字、3,000 章。超過 3 萬字需有章節標題。",
     "trialSupportedFormats": "僅支援 .txt，不超過 20MB，支援長篇分章或短篇全文直接上傳；前 {{chapters}} 章合計不超過 {{characters}} 字",
     "titleLabel": "小說標題",
     "titlePlaceholder": "留空則使用檔案名稱",
@@ -54,8 +67,8 @@
       "invalidType": "僅支援上傳 .txt 檔案",
       "tooLarge": "檔案超過 20MB，請拆分後再上傳",
       "trialTooLarge": "檔案超過 20MB。免費試拆僅拆前 {{chapters}} 章，建議只保留這些章節後再上傳",
-      "tooManyCharacters": "字數超過 50 萬字，請拆分後再上傳",
-      "tooManyCharactersCounted": "本書約有 {{chars}} 字，超過 500,000 字上限，請拆分後再上傳",
+      "tooManyCharacters": "字數超過 400 萬字，請拆分後再上傳",
+      "tooManyCharactersCounted": "本書約有 {{chars}} 字，超過 4,000,000 字上限，請拆分後再上傳",
       "trialTooManyCharacters": "本書前 {{chapters}} 章約有 {{chars}} 字，超過免費試拆 {{limit}} 字上限。請刪減至上限內再上傳，或升級 Pro。"
     }
   },
@@ -239,12 +252,12 @@
   },
   "trialStart": "免費試拆前 {{chapters}} 章",
   "trialUploadNote": "免費試拆每個帳號僅限 1 次，送出成功即消耗機會，後續失敗或刪書皆不會恢復。整本上傳即可，僅拆解前 {{chapters}} 章，合計不超過 {{characters}} 字。",
-  "trialUsedBanner": "你已使用過免費試拆（每個帳號限 1 次，僅拆前 {{chapters}} 章）。升級 Pro 後，每月可拆解更多參考小說，每本最多 50 萬字。",
+  "trialUsedBanner": "你已使用過免費試拆（每個帳號限 1 次，僅拆前 {{chapters}} 章）。升級 Pro 後，每月可拆解更多參考小說，每本最多 400 萬字。",
   "trialSelectionCut": "本書共 {{total}} 章，免費試拆僅拆前 {{chapters}} 章，其餘 {{rest}} 章不拆。",
   "trialSelectionAll": "本書共 {{total}} 章，將全數拆解。",
   "trialBookNote": "免費試拆：全書 {{total}} 章，僅拆前 {{chapters}} 章",
   "trialUsedEmptyTitle": "免費試拆次數已用完",
-  "trialUsedEmptyBody": "升級 Pro 後，每月皆可拆解參考小說，每本最多 50 萬字；拆解出的角色、設定與章節梗概可在寫作時隨時引用。",
+  "trialUsedEmptyBody": "升級 Pro 後，每月皆可拆解參考小說，每本最多 400 萬字；拆解出的角色、設定與章節梗概可在寫作時隨時引用。",
   "teaserExampleSource": "拆解範例 ·《九天斬神訣》· 小知了 · 前 3 章",
   "trialLimits": "每個帳號限 1 次：前 {{chapters}} 章，合計不超過 {{characters}} 字。送出成功即消耗試拆機會。",
   "trialIncomplete": "本次試拆未能全數完成，已拆解好的內容仍可檢視；免費機會不會恢復，升級 Pro 後即可繼續拆解。",

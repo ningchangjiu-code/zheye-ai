@@ -23,6 +23,7 @@ import { toast } from "../lib/toast";
 import { logger } from "../lib/logger";
 import { FirstWorkGuidance } from "./FirstWorkGuidance";
 import { Button } from "./ui/Button";
+import { UploadProgressBar } from "./UploadProgressBar";
 import { useDraftImport } from "../hooks/useDraftImport";
 import { SimpleEditor } from "./SimpleEditor";
 import type { TreeNodeType } from "../types";
@@ -92,7 +93,7 @@ const EditorComponent: React.FC<EditorProps> = () => {
   const { addMaterial, isMaterialAttached, isAtLimit, maxMaterials = 5 } = useMaterialAttachment();
 
   // Draft import from empty state
-  const { importFiles: importDrafts, isImporting: isImportingDrafts } = useDraftImport();
+  const { importFiles: importDrafts, isImporting: isImportingDrafts, progress: draftProgress } = useDraftImport();
   const importProjectIdRef = useRef(currentProjectId);
   useEffect(() => {
     importProjectIdRef.current = currentProjectId;
@@ -322,6 +323,7 @@ const EditorComponent: React.FC<EditorProps> = () => {
             currentProjectId={currentProjectId}
           />
         </div>
+        <UploadProgressBar progress={draftProgress} />
         <div className="min-h-0 flex-1">{content}</div>
       </div>
       <UpgradePromptModal

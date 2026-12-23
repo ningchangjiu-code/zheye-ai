@@ -153,6 +153,9 @@ class LoopTurnContext:
     chat_attachment_ids: tuple[str, ...] = ()
     chat_upload_names: dict[str, str] = field(default_factory=dict)
     chat_images: list[str] = field(default_factory=list, repr=False)
+    project_read_only: bool = False
+    allow_project_memory_write: bool = False
+    project_snapshot: dict[str, str | None] = field(default_factory=dict)
 
 
 def build_loop_turn_context(
@@ -332,7 +335,16 @@ def build_loop_turn_context(
 
     metadata_section = manager._build_metadata_section(metadata, force_en)
     from services.chat_attachments import AttachmentContext, build_attachment_context
+    from services.conversation_sources import check_sources, render_sources
 
+    source_text = ""
+    source_items = []
+    if user_id and (metadata.get("cross_project_files") or metadata.get("history_session_ids")):
+        entries = check_sources(
+            session, project_id=project_id, user_id=user_id, session_id=chat_session_id,
+            metadata=metadata, with_content=True,
+        )
+        source_text, source_items = render_sources(entries)
     uploads = AttachmentContext()
     if user_id and (chat_session_id or metadata.get("chat_attachment_ids")):
         uploads = build_attachment_context(
@@ -369,6 +381,8 @@ def build_loop_turn_context(
         assembled.extend(metadata_section)
         if uploads.text:
             assembled.extend(["", uploads.text])
+        if source_text:
+            assembled.extend(["", source_text])
         assembled.extend(selected_skill_section)
         assembled.extend(ui_action_section)
         assembled.append(TURN_CONTEXT_CLOSE)
@@ -420,7 +434,7 @@ def build_loop_turn_context(
             if file_id not in result.read_snapshots:
                 result.read_snapshots[file_id] = content
                 result.session_carried_snapshot_ids.add(file_id)
-    result.items = [item.to_dict() for item in items] + uploads.items
+    result.items = [item.to_dict() for item in items] + uploads.items + source_items
     return result
 
 

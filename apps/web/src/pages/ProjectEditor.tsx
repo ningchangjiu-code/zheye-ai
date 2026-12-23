@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { FirstWorkOpenTracker } from "../components/FirstWorkGuidance";
 import { Layout } from "../components/Layout";
 import { Editor } from "../components/Editor";
-import { ChatPanel } from "../components/ChatPanel";
+import { ThreadHost } from "../components/chat/ThreadHost";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { PageLoader } from "../components/PageLoader";
 import { Button } from "../components/ui/Button";
@@ -508,7 +508,7 @@ export default function ProjectEditor() {
       )}
       right={(
         <ErrorBoundary area="chat" className="ph-no-capture">
-          <ChatPanel />
+          <ThreadHost />
         </ErrorBoundary>
       )}
     />

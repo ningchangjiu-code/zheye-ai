@@ -10,11 +10,14 @@ Tests material library endpoints:
 - DELETE /api/v1/materials/{novel_id} - Delete material
 """
 
+import gzip
+import hashlib
 import io
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -503,7 +506,7 @@ async def test_upload_material_accepts_content_at_character_limit(
     monkeypatch,
     tmp_path,
 ):
-    """Materials upload should accept files up to the 300k-character cap."""
+    """Materials upload should accept files up to the full per-book character cap."""
     from config.material_settings import material_settings
 
     _, token = await create_test_user(client, db_session, "uploaduser_limit_ok")
@@ -578,7 +581,7 @@ async def test_upload_material_rejects_content_over_character_limit(
     monkeypatch,
     tmp_path,
 ):
-    """Materials upload should reject files over the 300k-character cap."""
+    """Reject files over the full per-book character cap."""
     from config.material_settings import material_settings
 
     _, token = await create_test_user(client, db_session, "uploaduser_limit_too_long")
@@ -597,6 +600,113 @@ async def test_upload_material_rejects_content_over_character_limit(
     payload = response.json()
     assert payload["detail"] == ErrorCode.FILE_CONTENT_TOO_LONG
     assert payload["error_code"] == ErrorCode.FILE_CONTENT_TOO_LONG
+
+
+@pytest.mark.integration
+async def test_resume_long_gbk_book_charges_only_after_exact_reassembly(client, db_session, monkeypatch, tmp_path):
+    from config.material_settings import material_settings
+
+    user, token = await create_test_user(client, db_session, "resuming_book")
+    monkeypatch.setattr(material_settings, "UPLOAD_FOLDER", str(tmp_path))
+    payload = "\n".join(
+        f"第{index}章 风雨\n" + "她把旧信折好留在雨中。" * 250 for index in range(1, 401)
+    ).encode("gbk")
+    headers = {"Authorization": f"Bearer {token}"}
+    digest = hashlib.sha256(payload).hexdigest()
+    manifest = {"filename": "风雨.txt", "size": len(payload), "sha256": digest, "scope": f"materials::{digest}"}
+    base = "/api/v1/uploads"
+    created = await client.post(base, json=manifest, headers=headers)
+    assert created.status_code == 200, created.text
+    upload_id = created.json()["id"]
+    size = created.json()["chunk_size"]
+    parts = [payload[start:start + size] for start in range(0, len(payload), size)]
+
+    async def send(index):
+        part = parts[index]
+        result = await client.post(
+            f"{base}/{upload_id}/{index}", headers=headers,
+            files={"file": ("chunk", gzip.compress(part))},
+            data={"sha256": hashlib.sha256(part).hexdigest(), "compressed": "true"},
+        )
+        assert result.status_code == 204, result.text
+
+    await send(1)
+    complete = {"files": {"file": ("风雨.txt", b"", "text/plain")}, "data": {"upload_id": upload_id}}
+    early = await client.post("/api/v1/materials/upload", headers=headers, **complete)
+    assert 400 <= early.status_code < 500 and _quota_used(db_session, user.id) == 0
+    resumed = (await client.post(base, json=manifest, headers=headers)).json()
+    assert resumed["id"] == upload_id and resumed["received"] == [1]
+    for index in range(len(parts)):
+        if index not in resumed["received"]:
+            await send(index)
+    result = await client.post("/api/v1/materials/upload", headers=headers, **complete)
+    assert result.status_code == 200, result.text
+    novel = db_session.get(Novel, result.json()["novel_id"])
+    metadata = json.loads(novel.source_meta)
+    assert metadata["chapter_count"] == 400
+    assert metadata["char_count"] > 1_000_000
+    assert Path(metadata["file_path"]).read_bytes() == payload
+    assert _quota_used(db_session, user.id) == 1
+
+
+@pytest.mark.integration
+async def test_personal_library_splits_long_txt_without_headings(client, db_session, monkeypatch):
+    user = make_user(db_session, "unheaded_reader")
+    headers = {"Authorization": f"Bearer {auth_token_for(user)}"}
+    monkeypatch.setenv("CREATIVE_MODE_UNLIMITED", "true")
+    monkeypatch.delenv("PREFECT_API_URL", raising=False)
+    body = "开头。" + "月色照亮了长街。" * 6000 + "全书完。"
+    base = "/api/v1/materials"
+    result = await client.post(f"{base}/upload", headers=headers, files={"file": ("长街.txt", body.encode())})
+    assert result.status_code == 200 and result.json()["status"] == "indexed", result.text
+    path = f"{base}/{result.json()['novel_id']}"
+    tree = (await client.get(f"{path}/tree", headers=headers)).json()["tree"]
+    assert len(tree) > 1
+    parts = [
+        (await client.get(f"{path}/chapters/{entry['id']}", headers=headers)).json()["content"]
+        for entry in tree
+    ]
+    assert "".join(parts) == body
+    assert _quota_used(db_session, user.id) == 0
+
+
+@pytest.mark.integration
+async def test_personal_server_persists_exact_source_and_chapters_before_manual_ai(client, db_session, monkeypatch):
+    user = make_user(db_session, "offline_index")
+    headers = {"Authorization": f"Bearer {auth_token_for(user)}"}
+    monkeypatch.setenv("CREATIVE_MODE_UNLIMITED", "true")
+    monkeypatch.delenv("PREFECT_API_URL", raising=False)
+    dispatches = []
+
+    async def dispatch(**kwargs):
+        dispatches.append(kwargs)
+        return "synthetic"
+
+    monkeypatch.setattr(materials_upload_api, "_start_flow_deployment", dispatch)
+    status = await client.get("/api/v1/subscription/me", headers=headers)
+    assert status.json()["features"]["materials_library_access"] is True
+    assert status.json()["features"]["materials_chapter_only"] is True
+    base = "/api/v1/materials"
+    body = make_novel_text("仅此小说", chapters=5).encode("gbk")
+    result = await client.post(f"{base}/upload", headers=headers, files={"file": ("叶.txt", body)})
+    assert result.status_code == 200 and result.json()["status"] == "indexed", result.text
+    path = f"{base}/{result.json()['novel_id']}"
+    assert (await client.get(f"{path}/original", headers=headers)).content == body
+    tree = (await client.get(f"{path}/tree", headers=headers)).json()["tree"]
+    assert len(tree) == 5
+    last = (await client.get(f"{path}/chapters/{tree[-1]['id']}", headers=headers)).json()
+    assert "仅此小说" in last["content"]
+    other = make_user(db_session, "other_reader")
+    foreign = {"Authorization": f"Bearer {auth_token_for(other)}"}
+    assert (await client.get(f"{path}/original", headers=foreign)).status_code in (403, 404)
+    assert (await client.post(f"{path}/retry", headers=headers)).status_code == 503
+    assert _quota_used(db_session, user.id) == 0 and dispatches == []
+    monkeypatch.setenv("PREFECT_API_URL", "https://prefect.example/api")
+    assert (await client.post(f"{path}/retry", headers=headers)).status_code == 200
+    assert (await client.post(f"{path}/retry", headers=headers)).status_code == 409
+    assert _quota_used(db_session, user.id) == 1 and len(dispatches) == 1
+    assert dispatches[0]["novel_id"] == result.json()["novel_id"]
+    assert (await client.get(f"{path}/tree", headers=headers)).json()["tree"] == tree
 
 
 @pytest.mark.integration

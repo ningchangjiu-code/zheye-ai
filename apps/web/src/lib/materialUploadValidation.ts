@@ -7,7 +7,7 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
 
 // Keep in sync with apps/server/api/materials/constants.py (MAX_FILE_SIZE / MAX_TEXT_CHARACTERS).
 export const MATERIALS_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
-export const MATERIALS_UPLOAD_MAX_CHARACTERS = 500_000;
+export const MATERIALS_UPLOAD_MAX_CHARACTERS = 4_000_000;
 
 const UTF8_BOM = [0xef, 0xbb, 0xbf];
 const UTF16_LE_BOM = [0xff, 0xfe];

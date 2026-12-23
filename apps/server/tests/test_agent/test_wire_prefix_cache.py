@@ -2753,6 +2753,7 @@ async def test_service_turn_assembly_logs_distinct_short_system_prompt_and_tools
 ):
     from agent.core.workflow_events import StreamEvent, StreamEventType
     from agent.service import AgentService
+    from agent.tools.registry import get_exposed_tools
 
     user = User(
         email="wire_fp_service@example.com",
@@ -2799,7 +2800,8 @@ async def test_service_turn_assembly_logs_distinct_short_system_prompt_and_tools
 
     start_fields = next(r for r in caplog.records if "Starting workflow streaming" in r.getMessage()).custom_fields
     expected_sys = wire_prefix_cache.short_sha256(wire_prefix_cache.system_prompt_sha256(captured_prompt[0]))
-    expected_tools = wire_prefix_cache.short_sha256(wire_prefix_cache.tools_schema_sha256())
+    exposed = get_exposed_tools(allow_project_memory_write=False)
+    expected_tools = wire_prefix_cache.short_sha256(wire_prefix_cache.tools_schema_sha256(exposed))
     assert start_fields["system_prompt_sha256"] == expected_sys
     assert start_fields["tools_sha256"] == expected_tools
     assert expected_sys != expected_tools

@@ -250,7 +250,9 @@ class SuggestService:
             )
 
             # Step 2: Get recent chat history
-            if not recent_messages:
+            # An explicit [] belongs to an empty thread. Only legacy callers
+            # omitting the field request the project's current default.
+            if recent_messages is None:
                 if offloaded:
                     recent_messages = await asyncio.to_thread(
                         self._load_recent_chat_history,

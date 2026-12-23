@@ -14,6 +14,7 @@ import dataclasses
 import difflib
 import threading
 from collections.abc import Callable, Iterator, Sequence
+from datetime import datetime
 from typing import Any
 
 from sqlmodel import Session
@@ -975,6 +976,11 @@ class AgentRequestContext:
     preferred_provider: str | None = None
     chat_attachment_ids: tuple[str, ...] = ()
     chat_images: list[str] = dataclasses.field(default_factory=list, repr=False)
+    # Loaded from the persisted session, never from client-supplied metadata.
+    project_read_only: bool = False
+    allow_project_memory_write: bool = True
+    turn_started_at: datetime | None = None
+    project_snapshot: dict[str, str | None] = dataclasses.field(default_factory=dict)
     inflight_tool_writes: list[tuple[str, Any]] | None = None
     pending_empty_file_state: _PendingEmptyFileState = dataclasses.field(
         default_factory=_PendingEmptyFileState

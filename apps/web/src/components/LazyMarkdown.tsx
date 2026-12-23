@@ -18,6 +18,16 @@ type RemarkPlugins = NonNullable<Options['remarkPlugins']>;
 type RehypePlugins = NonNullable<Options['rehypePlugins']>;
 
 const EMPTY_REMARK_PLUGINS: RemarkPlugins = [];
+const MARKDOWN_ELEMENTS: Components = {
+  img: ({ src, alt, title }) => src
+    ? <img src={src} alt={alt ?? ""} title={title} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+    : alt,
+  a: ({ href, children, title }) => (
+    <a href={href} title={title} target={href?.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer">
+      {children}
+    </a>
+  ),
+};
 
 let cachedGfmPlugin: RemarkPlugins[number] | null = null;
 let gfmLoadPromise: Promise<RemarkPlugins[number] | null> | null = null;
@@ -128,7 +138,7 @@ export function LazyMarkdown({
         <ReactMarkdown
           remarkPlugins={allRemarkPlugins}
           rehypePlugins={rehypePlugins}
-          components={components}
+          components={components ?? MARKDOWN_ELEMENTS}
           skipHtml={skipHtml}
         >
           {preparedChildren}

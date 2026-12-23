@@ -310,7 +310,7 @@ describe('api', () => {
       expect(global.fetch).not.toHaveBeenCalled()
       expect(analyticsMocks.trackEventMock).toHaveBeenCalledWith('material_upload_failed', expect.objectContaining({ reason: 'invalid_file_type' }))
 
-      await expect(fileApi.upload('project-1', new File([new Uint8Array(2_000_001)], 'big.txt', { type: 'text/plain' }))).rejects.toThrow('ERR_FILE_TOO_LARGE')
+      await expect(fileApi.upload('project-1', new File([new Uint8Array(20 * 1024 * 1024 + 1)], 'big.txt', { type: 'text/plain' }))).rejects.toThrow('ERR_FILE_TOO_LARGE')
       expect(global.fetch).not.toHaveBeenCalled()
       expect(analyticsMocks.trackEventMock).toHaveBeenCalledWith('material_upload_failed', expect.objectContaining({ reason: 'file_too_large' }))
 

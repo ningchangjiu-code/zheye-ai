@@ -1,8 +1,8 @@
 import { StrictMode, useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
-import { render, screen, waitFor, cleanup, fireEvent, act } from '@testing-library/react'
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MessageInput, STOP_ARM_DELAY_MS } from '../MessageInput'
+import { MessageInput } from '../MessageInput'
 import { MobileLayoutProvider } from '../../contexts/MobileLayoutContext'
 import { skillsApi } from '../../lib/api'
 import { MAX_AGENT_MESSAGE_CHARS } from '../../lib/agentLimits'
@@ -228,48 +228,21 @@ describe('MessageInput', () => {
     expect(screen.getByRole('button', { name: /chat:input.stop/i })).toBeInTheDocument()
   })
 
-  it('ignores the stop button right after it replaces send, then stops on a later press', () => {
-    // A double tap on send used to land on stop and end the round before anything was written.
-    vi.useFakeTimers()
-    try {
-      const onCancel = vi.fn()
-      render(<MessageInput {...defaultProps} sendDisabled={true} onCancel={onCancel} />)
-      const stopButton = screen.getByTestId('stop-button')
-
-      // While arming the button says why it cannot stop yet, and a press still gets an answer.
-      expect(stopButton).toHaveAttribute('aria-label', 'chat:input.stopArming')
-      expect(stopButton).toHaveAttribute('aria-disabled', 'true')
-      expect(stopButton.className).toContain('bg-[hsl(var(--bg-tertiary))]')
-      fireEvent.click(stopButton)
-      expect(onCancel).not.toHaveBeenCalled()
-      expect(mockToastInfo).toHaveBeenCalledWith('chat:input.stopArming')
-
-      act(() => {
-        vi.advanceTimersByTime(STOP_ARM_DELAY_MS)
-      })
-      expect(stopButton).toHaveAttribute('aria-label', 'chat:input.stop')
-      expect(stopButton).toHaveAttribute('aria-disabled', 'false')
-      fireEvent.click(stopButton)
-      expect(onCancel).toHaveBeenCalledTimes(1)
-    } finally {
-      vi.useRealTimers()
-    }
+  it('stops immediately, even with text ready to steer', () => {
+    const onCancel = vi.fn()
+    render(<MessageInput {...defaultProps} sendDisabled onCancel={onCancel} canSteer onSteer={vi.fn()} />)
+    fireEvent.change(screen.getByTestId('chat-input'), { target: { value: '保留的草稿' } })
+    expect(screen.getByTestId('steer-button')).toBeEnabled()
+    fireEvent.click(screen.getByTestId('stop-button'))
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('chat-input')).toHaveValue('保留的草稿')
   })
 
   it('does not stop twice while a stop is already in progress', () => {
-    vi.useFakeTimers()
-    try {
-      const onCancel = vi.fn()
-      render(<MessageInput {...defaultProps} sendDisabled={true} onCancel={onCancel} isStopping={true} />)
-      act(() => {
-        vi.advanceTimersByTime(STOP_ARM_DELAY_MS)
-      })
-
-      fireEvent.click(screen.getByRole('button', { name: /chat:input.stopping/i }))
-      expect(onCancel).not.toHaveBeenCalled()
-    } finally {
-      vi.useRealTimers()
-    }
+    const onCancel = vi.fn()
+    render(<MessageInput {...defaultProps} sendDisabled onCancel={onCancel} isStopping />)
+    fireEvent.click(screen.getByTestId('stop-button'))
+    expect(onCancel).not.toHaveBeenCalled()
   })
 
   it('explains instead of sending while sending is held, and keeps the typed text', async () => {

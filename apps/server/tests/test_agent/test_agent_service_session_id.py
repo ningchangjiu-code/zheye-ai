@@ -17,6 +17,7 @@ from sqlmodel import Session, SQLModel, select
 
 from agent.service import AgentService
 from config.datetime_utils import utcnow
+from core.error_handler import APIException
 from models import ChatSession, Project, User
 from services.core.auth_service import hash_password
 from tests._pg_test_utils import isolated_pg_schema_engine
@@ -51,7 +52,7 @@ def _create_user_and_project(db_session: Session) -> tuple[User, Project]:
 
 @pytest.mark.integration
 class TestAgentServiceSessionIdResolution:
-    def test_falls_back_to_existing_active_session_when_requested_missing(self, db_session: Session):
+    def test_unknown_runtime_id_never_joins_an_unrelated_active_session(self, db_session: Session):
         user, project = _create_user_and_project(db_session)
 
         existing = ChatSession(
@@ -73,8 +74,9 @@ class TestAgentServiceSessionIdResolution:
             requested_session_id="runtime-session-id",
         )
 
-        assert resolved == existing.id
-        assert db_session.get(ChatSession, "runtime-session-id") is None
+        assert resolved == "runtime-session-id"
+        assert db_session.get(ChatSession, resolved).is_active
+        assert not existing.is_active
 
     def test_creates_requested_session_id_when_no_active_session_exists(self, db_session: Session):
         user, project = _create_user_and_project(db_session)
@@ -135,7 +137,7 @@ class TestAgentServiceSessionIdResolution:
         assert new.is_active is True
         assert old.is_active is True
 
-    def test_ignores_requested_session_id_from_other_user_project(self, db_session: Session):
+    def test_rejects_requested_session_id_from_other_user_project(self, db_session: Session):
         user1, project1 = _create_user_and_project(db_session)
         user2, project2 = _create_user_and_project(db_session)
 
@@ -151,19 +153,12 @@ class TestAgentServiceSessionIdResolution:
         db_session.commit()
 
         service = AgentService(context_assembler=MagicMock())
-        resolved = service._resolve_or_create_chat_session_id(
-            db_session,
-            project_id=project1.id,
-            user_id=user1.id,
-            requested_session_id="shared-session",
-        )
-
-        assert resolved != "shared-session"
-
-        resolved_row = db_session.get(ChatSession, resolved)
-        assert resolved_row is not None
-        assert resolved_row.user_id == user1.id
-        assert resolved_row.project_id == project1.id
+        with pytest.raises(APIException) as rejected:
+            service._resolve_or_create_chat_session_id(
+                db_session, project_id=project1.id, user_id=user1.id, requested_session_id="shared-session",
+            )
+        assert rejected.value.status_code == 404
+        assert db_session.exec(select(ChatSession).where(ChatSession.project_id == project1.id)).first() is None
 
         # Foreign session remains untouched.
         foreign_row = db_session.get(ChatSession, "shared-session")
@@ -309,7 +304,7 @@ class TestResolveSessionIdReleasesWriteLock:
             "active-session",
             # 没带 id：取最新活跃会话
             None,
-            # 旧客户端的运行时 UUID：回落到现有活跃会话
+            # 旧客户端的运行时 UUID 仍使用指定 id，保留原会话
             "legacy-runtime-uuid",
         ],
     )
@@ -333,7 +328,7 @@ class TestResolveSessionIdReleasesWriteLock:
                 user_id="user-lock",
                 requested_session_id=requested_session_id,
             )
-            assert resolved == "active-session"
+            assert resolved == (requested_session_id or "active-session")
 
             # process_stream 随后在同一个请求级 session 上做读查询
             # （SessionLoader / 技能目录）；autoflush 不能借机下发写语句。

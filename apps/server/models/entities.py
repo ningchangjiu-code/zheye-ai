@@ -169,7 +169,15 @@ class ChatSession(SQLModel, table=True):
     user_id: str = Field(foreign_key="user.id", index=True)
     project_id: str = Field(foreign_key="project.id", index=True)
     title: str = Field(default="AI 助手对话")
+    # is_active is the default when opening a project, never the running turn's routing key.
     is_active: bool = Field(default=True)
+    kind: str = Field(default="normal", sa_column_kwargs={"server_default": "normal"})
+    parent_session_id: str | None = None
+    fork_message_id: str | None = None
+    pinned: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
+    archived: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
+    deleted: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
+    auto_title: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
     message_count: int = Field(default=0)
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)

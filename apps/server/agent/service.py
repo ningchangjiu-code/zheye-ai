@@ -124,6 +124,7 @@ from .runtime.runner import MAX_TURNS_STOP_REASON
 from .skills import get_skill_context_injector, resolve_selected_skills
 from .skills.active_skills import list_active_skill_resources
 from .stream_adapter import STREAM_FILE_SAVE_TIMEOUT_S, create_stream_adapter
+from .tools.registry import get_exposed_tools
 from .tools.tool_context import AgentRequestContext
 
 logger = get_logger(__name__)
@@ -702,140 +703,37 @@ class AgentService:
         `chat_message.session_id` has a FK to `chat_session.id`.
         """
         from models import ChatSession
-        from services.chat_session_service import lock_active_chat_session
+        from services.chat_session_service import generation_target, lock_active_chat_session
 
         lock_active_chat_session(session, user_id=user_id, project_id=project_id)
-        normalized_requested = (requested_session_id or "").strip()
+        requested_id = (requested_session_id or "").strip()
+        active = latest_active_chat_session(session, project_id=project_id, user_id=user_id)
+        if not requested_id and active is not None:
+            return active.id
 
-        # 1) If caller provided a runtime session id, we REQUIRE it to exist in
-        #    `chat_session.id` because chat_message has an FK to it.
-        #    - If it exists and belongs to this user+project, reuse it.
-        #    - If it doesn't exist, create it with that exact id (so we can echo
-        #      it back in `session_started` for steering continuity).
-        #    - If it exists but belongs to someone else, ignore it and fall back
-        #      to the latest active session (defense-in-depth).
-        if normalized_requested:
-            candidate = session.get(ChatSession, normalized_requested)
+        # A client may reserve a fresh runtime ID before its persisted row exists.
+        # A named turn always runs against exactly that thread, even when another
+        # tab has changed the default since this request was composed.
+        candidate = generation_target(session, project_id, user_id, requested_id) if requested_id else None
+        if candidate is None:
+            candidate = ChatSession(
+                user_id=user_id, project_id=project_id,
+                title=_default_session_title(language), auto_title=True,
+            )
+            if requested_id:
+                candidate.id = requested_id
 
-            if candidate is not None:
-                if candidate.user_id != user_id or candidate.project_id != project_id:
-                    log_with_context(
-                        logger,
-                        30,  # WARNING
-                        "Requested session_id does not belong to user/project; ignoring",
-                        project_id=project_id,
-                        user_id=user_id,
-                        requested_session_id=normalized_requested,
-                        candidate_user_id=candidate.user_id,
-                        candidate_project_id=candidate.project_id,
-                    )
-                else:
-                    other_actives = session.exec(
-                        select(ChatSession)
-                        .where(
-                            and_(
-                                ChatSession.project_id == project_id,
-                                ChatSession.user_id == user_id,
-                                ChatSession.is_active,
-                                ChatSession.id != candidate.id,
-                            )
-                        )
-                        .order_by(
-                            desc(ChatSession.updated_at),
-                            desc(ChatSession.created_at),
-                            desc(ChatSession.id),
-                        )
-                    ).all()
-
-                    deactivated = False
-                    for stale in other_actives:
-                        if stale.is_active:
-                            stale.is_active = False
-                            session.add(stale)
-                            deactivated = True
-
-                    if not candidate.is_active:
-                        # 部分唯一索引 (user_id, project_id) WHERE is_active=true
-                        # 非延迟约束，而 SQLAlchemy 对同一 mapper 的 UPDATE 按主键
-                        # 排序下发；必须先把旧活跃会话的去激活刷到数据库，再激活
-                        # candidate，否则 candidate 主键较小时会瞬时出现两行
-                        # active 触发 IntegrityError。
-                        if deactivated:
-                            session.flush()
-                        candidate.is_active = True
-
-                    candidate.updated_at = utcnow()
-                    session.add(candidate)
-
-                    # 即使没有去激活/重新激活，也必须立即提交 updated_at 的刷新。
-                    # SQLite 分支传入的是请求级 session（autoflush=True）：脏
-                    # UPDATE 若留在 session 里，会被随后 SessionLoader 的第一条
-                    # 读查询顺手 flush，pysqlite 在 DML 前隐式 BEGIN，于是这个
-                    # 写事务连同 RESERVED 锁一直挂到整轮 SSE 结束才随历史保存
-                    # 提交；期间工具在独立连接上的每次写入都会等满 busy_timeout
-                    # 后报 "database is locked"。PostgreSQL 分支用
-                    # `with create_session()` 包住本函数，未提交的修改在 close
-                    # 时被直接丢弃，刷新从未落库。
-                    resolved_id = candidate.id
-                    session.commit()
-                    return resolved_id
-
-            else:
-                # Compatibility note:
-                # - Before artifact-ledger FK enforcement, the frontend/session layer
-                #   used a runtime UUID that was NOT persisted to `chat_session.id`.
-                #   Those legacy clients may still send such a session_id after a
-                #   backend deploy while an active chat_session (with history) exists.
-                #   In that case, we must NOT create a new chat_session (which would
-                #   effectively "lose" the current active history in UI).
-                active = latest_active_chat_session(
-                    session, project_id=project_id, user_id=user_id
-                )
-                if active is not None:
-                    log_with_context(
-                        logger,
-                        20,
-                        "Requested session_id not found; falling back to active chat session",
-                        project_id=project_id,
-                        user_id=user_id,
-                        requested_session_id=normalized_requested,
-                        resolved_session_id=active.id,
-                    )
-                    return active.id
-
-                chat_session = ChatSession(
-                    id=normalized_requested,
-                    user_id=user_id,
-                    project_id=project_id,
-                    title=_default_session_title(language),
-                    is_active=True,
-                    message_count=0,
-                )
-                session.add(chat_session)
-                session.commit()
-                session.refresh(chat_session)
-                return chat_session.id
-
-        # 2) Otherwise, use the newest active session (if any).
-        chat_session = latest_active_chat_session(
-            session, project_id=project_id, user_id=user_id
-        )
-        if chat_session is not None:
-            return chat_session.id
-
-        # 3) If no active session exists yet, create one now so the round's
-        #    messages and task board have a persisted session to belong to.
-        chat_session = ChatSession(
-            user_id=user_id,
-            project_id=project_id,
-            title=_default_session_title(language),
-            is_active=True,
-            message_count=0,
-        )
-        session.add(chat_session)
+        if active is not None and active.id != candidate.id:
+            active.is_active = False
+            # Partial unique index is immediate. Flush before activating another row.
+            session.flush()
+        candidate.is_active = True
+        candidate.updated_at = utcnow()
+        session.add(candidate)
+        resolved_id = candidate.id
+        # Persist the active pointer now so the round cannot hold a write lock.
         session.commit()
-        session.refresh(chat_session)
-        return chat_session.id
+        return resolved_id
 
     def _resolve_or_create_chat_session_id_sync(
         self,
@@ -1025,10 +923,33 @@ class AgentService:
 
         prior_context_fingerprints: dict[str, Any] | None = None
         wire_prefix_hit = False
+        project_read_only = bool(user_id and chat_session_id)
+        allow_project_memory_write = False
         if user_id and chat_session_id:
             chat_session = session.get(ChatSession, chat_session_id)
             if chat_session is not None and chat_session.user_id == user_id and chat_session.project_id == project_id:
                 owned_session_id = chat_session_id
+                project_read_only = chat_session.kind != "normal"
+                allow_project_memory_write = (
+                    not project_read_only and (metadata or {}).get("allow_project_memory_write") is True
+                )
+                expected_tools_sha256 = tools_schema_sha256(get_exposed_tools(
+                    project_read_only=project_read_only, allow_project_memory_write=allow_project_memory_write,
+                ))
+                if project_read_only:
+                    system_prompt += "\n\n" + (
+                        "This is an experimental discussion. Project files and memory are read-only. "
+                        "Present proposals in chat and never claim they have been applied."
+                        if force_en else
+                        "本次会话是独立的试验性讨论。作品文件和项目记忆只读。"
+                        "请将候选稿和修改建议直接写在回复中，不得声称已应用到作品。"
+                    )
+                elif not allow_project_memory_write:
+                    system_prompt += "\n\n" + (
+                        "The project title and shared memory are read-only this turn. Keep hypotheses in this chat."
+                        if force_en else
+                        "本轮项目标题和项目记忆只读。未确认的假设留在当前对话，不要当成正式设定。"
+                    )
                 cached_entry = None
                 latest_message_id: str | None = None
                 if not carried_compaction and expected_provider_key:
@@ -1122,6 +1043,13 @@ class AgentService:
             prior_context_fingerprints=prior_context_fingerprints,
             allow_slimmed_read_snapshots=wire_prefix_hit,
         )
+        turn.project_read_only = project_read_only
+        turn.allow_project_memory_write = allow_project_memory_write
+        if project is not None:
+            turn.project_snapshot = {
+                key: getattr(project, key)
+                for key in ("name", "summary", "writing_style", "current_phase")
+            }
         return history, turn, selected_skills, system_prompt
 
     def _prepare_loop_turn_sync(self, **kwargs: Any) -> tuple[LoopHistory, LoopTurnContext, list[dict[str, Any]], str]:
@@ -1914,6 +1842,10 @@ class AgentService:
                 loop_history, loop_turn, selected_skills, system_prompt = self._prepare_loop_turn(
                     session, **loop_kwargs
                 )
+            expected_tools_sha = tools_schema_sha256(get_exposed_tools(
+                project_read_only=loop_turn.project_read_only,
+                allow_project_memory_write=loop_turn.allow_project_memory_write,
+            ))
             if loop_turn.chat_upload_names:
                 user_references["chat_upload_names"] = loop_turn.chat_upload_names
             sse_context_items = project_sse_context_items(loop_turn.items)
@@ -2022,6 +1954,10 @@ class AgentService:
                 preferred_provider=preferred_provider,
                 chat_attachment_ids=loop_turn.chat_attachment_ids,
                 chat_images=loop_turn.chat_images,
+                project_read_only=loop_turn.project_read_only,
+                allow_project_memory_write=loop_turn.allow_project_memory_write,
+                project_snapshot=loop_turn.project_snapshot,
+                turn_started_at=start_time,
                 # 作者原话标识应用内对话并提供上下文，不授予删除、整份覆盖或改名权限。
                 author_message=message,
                 author_steering=consumed_steering,
@@ -2695,6 +2631,8 @@ class AgentService:
                     ):
                         if loop_turn.chat_images:
                             wire_prefix_skip_reason = "image_attachment"
+                        elif metadata and (metadata.get("cross_project_files") or metadata.get("history_session_ids")):
+                            wire_prefix_skip_reason = "turn_scoped_sources"
                         elif not assistant_message_id:
                             wire_prefix_skip_reason = "no_assistant_message"
                         elif run_outcome is not None and run_outcome.stop_kind:

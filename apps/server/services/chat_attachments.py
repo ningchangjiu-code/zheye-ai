@@ -134,7 +134,7 @@ def validate_attachment_request(
         raise _invalid("附件目录过大，每次最多 150 份文件，路径合计不超过 12000 字符。")
     char_count = sum(row[1] for row in rows)
     if char_count > MAX_TEXT_CHARS:
-        raise _invalid("附件合计超过 400 万字符，请分批发送。")
+        raise _invalid("附件合计超过 1000 万字符，请分批发送。")
     if not supports_tools and char_count > INLINE_CHARS:
         raise _invalid("长附件需要按需检索，请选择支持工具调用的模型。")
 

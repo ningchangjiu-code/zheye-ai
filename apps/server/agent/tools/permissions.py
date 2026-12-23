@@ -7,13 +7,21 @@ Provides centralized permission validation for file operations:
 - Access control
 """
 
+from datetime import datetime
 
 from sqlmodel import Session
 
+from config.datetime_utils import normalize_datetime_to_utc
 from models import File, Project
 from utils.logger import get_logger, log_with_context
 
 logger = get_logger(__name__)
+
+
+def changed_during_turn(file: File, request_context: object | None) -> bool:
+    """Reject blind overwrites of changes that arrived during this model turn."""
+    start = getattr(request_context, "turn_started_at", None)
+    return isinstance(start, datetime) and normalize_datetime_to_utc(file.updated_at) > start
 
 
 class PermissionError(Exception):

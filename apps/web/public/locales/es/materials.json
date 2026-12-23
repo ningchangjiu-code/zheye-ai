@@ -1,4 +1,14 @@
 {
+  "chapterOnly": {
+    "formats": "TXT de hasta 20 MB, 4 000 000 de caracteres y 3 000 capítulos. Los textos largos sin títulos se dividen en secciones.",
+    "subtitle": "Sube un TXT para leer por capítulos y descargar el original. El análisis con IA está desconectado.",
+    "upload": "Subir y separar por capítulos",
+    "indexed": "Capítulos listos",
+    "download": "Descargar original",
+    "offline": "Abre un capítulo para leerlo. Podrás analizarlo cuando se conecte el servicio de IA.",
+    "ready": "Abre un capítulo para leer el original.",
+    "start": "Iniciar análisis con IA"
+  },
   "title": "Materiales",
   "description": "Sube novelas de referencia y extrae resúmenes de capítulos, personajes y construcción de mundo",
   "teaserTitle": "Sube novelas de referencia y extrae al instante resúmenes de capítulos, personajes y construcción de mundo",
@@ -40,10 +50,13 @@
     "failed": "Fallido"
   },
   "uploadModal": {
+    "pause": "Pausar subida",
+    "resume": "Reanudar subida",
+    "paused": "En pausa al {{percent}} %. Vuelve a elegir el mismo archivo en 24 horas para continuar.",
     "title": "Subir novela",
     "selectFile": "Seleccionar archivo",
     "clickToSelect": "Haz clic para seleccionar un archivo",
-    "supportedFormats": "Solo .txt, hasta 20MB y 500 000 caracteres (con títulos de capítulo para novelas largas, o relatos cortos sin encabezados de hasta 30 000 caracteres)",
+    "supportedFormats": "Solo .txt, hasta 20MB y 4 000 000 caracteres (con títulos de capítulo para novelas largas, o relatos cortos sin encabezados de hasta 30 000 caracteres)",
     "trialSupportedFormats": "Solo .txt, hasta 20MB (novelas con capítulos o relatos cortos); los primeros {{chapters}} capítulos no deben superar {{characters}} caracteres",
     "titleLabel": "Título de la novela",
     "titlePlaceholder": "Déjalo en blanco para usar el nombre del archivo",
@@ -54,8 +67,8 @@
       "invalidType": "Solo se admiten archivos .txt",
       "tooLarge": "El archivo supera los 20MB. Divídelo y súbelo de nuevo.",
       "trialTooLarge": "El archivo supera los 20MB. La prueba gratuita solo analiza los primeros {{chapters}} capítulos, así que puedes dejar solo esos y subirlo de nuevo.",
-      "tooManyCharacters": "El texto supera los 500 000 caracteres. Divídelo y súbelo de nuevo.",
-      "tooManyCharactersCounted": "Este libro tiene unos {{chars}} caracteres, por encima del límite de 500 000 caracteres. Divídelo y súbelo de nuevo.",
+      "tooManyCharacters": "El texto supera los 4 000 000 caracteres. Divídelo y súbelo de nuevo.",
+      "tooManyCharactersCounted": "Este libro tiene unos {{chars}} caracteres, por encima del límite de 4 000 000 caracteres. Divídelo y súbelo de nuevo.",
       "trialTooManyCharacters": "Los primeros {{chapters}} capítulos tienen unos {{chars}} caracteres, por encima del límite de {{limit}} de la prueba gratuita. Acórtalos y súbelo de nuevo, o pásate a Pro."
     }
   },
@@ -239,12 +252,12 @@
   },
   "trialStart": "Prueba gratis los primeros {{chapters}} capítulos",
   "trialUploadNote": "La prueba gratuita es única por cuenta. Un envío exitoso la consume, y un fallo posterior o eliminar el libro no la restaura. Sube el libro completo; solo se analizarán los primeros {{chapters}} capítulos, hasta {{characters}} caracteres en total.",
-  "trialUsedBanner": "Ya usaste tu prueba gratuita (una vez por cuenta, solo los primeros {{chapters}} capítulos). Con Pro puedes analizar más novelas de referencia cada mes, hasta 500 000 caracteres cada una.",
+  "trialUsedBanner": "Ya usaste tu prueba gratuita (una vez por cuenta, solo los primeros {{chapters}} capítulos). Con Pro puedes analizar más novelas de referencia cada mes, hasta 4 000 000 caracteres cada una.",
   "trialSelectionCut": "Este libro tiene {{total}} capítulos. La prueba gratuita analiza solo los primeros {{chapters}}; los últimos {{rest}} se omiten.",
   "trialSelectionAll": "Este libro tiene {{total}} capítulos; se analizarán todos.",
   "trialBookNote": "Prueba gratuita: primeros {{chapters}} de {{total}} capítulos",
   "trialUsedEmptyTitle": "Ya usaste la prueba gratuita",
-  "trialUsedEmptyBody": "Con Pro puedes analizar novelas de referencia cada mes, hasta 500 000 caracteres cada una, y citar sus personajes, ambientaciones y resúmenes de capítulos mientras escribes.",
+  "trialUsedEmptyBody": "Con Pro puedes analizar novelas de referencia cada mes, hasta 4 000 000 caracteres cada una, y citar sus personajes, ambientaciones y resúmenes de capítulos mientras escribes.",
   "teaserExampleSource": "Ejemplo de análisis · Jiutian Zhanshen Jue · Xiao Zhiliao · primeros 3 capítulos",
   "trialLimits": "Una vez por cuenta: los primeros {{chapters}} capítulos, hasta {{characters}} caracteres en total. Un envío exitoso consume tu prueba.",
   "trialIncomplete": "Esta prueba no terminó por completo. Lo que se analizó sigue disponible; la prueba no se restaura. Pásate a Pro para continuar.",

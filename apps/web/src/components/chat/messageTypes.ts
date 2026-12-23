@@ -94,7 +94,7 @@ export interface Message {
  */
 export interface MessageListProps {
   onConversationAction?: (
-    action: 'edit' | 'retry' | 'through' | 'continue',
+    action: 'edit' | 'retry' | 'through' | 'through-user' | 'continue',
     anchorId: string,
     text?: string,
   ) => Promise<boolean>;

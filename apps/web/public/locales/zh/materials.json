@@ -1,4 +1,14 @@
 {
+  "chapterOnly": {
+    "formats": "TXT 文件，最多 20 MB、400 万字、3,000 章。无章节标题的长文会自动分节。",
+    "subtitle": "上传 TXT 自动分章，保留原件供阅读和下载。AI 拆解服务暂未连接。",
+    "upload": "上传并分章",
+    "indexed": "已分章",
+    "download": "下载原件",
+    "offline": "已分章，可从目录阅读原文。连接 AI 拆解服务后可继续分析。",
+    "ready": "已分章，可从目录阅读原文。",
+    "start": "开始 AI 拆解"
+  },
   "title": "素材库",
   "description": "上传参考小说，拆出章节梗概、角色和世界观",
   "teaserTitle": "上传参考小说，一键拆出章节梗概、角色和世界观",
@@ -40,10 +50,13 @@
     "failed": "拆解失败"
   },
   "uploadModal": {
+    "pause": "暂停上传",
+    "resume": "继续上传",
+    "paused": "已暂停 · {{percent}}%。24 小时内重新选择同一文件可续传。",
     "title": "上传小说",
     "selectFile": "选择文件",
     "clickToSelect": "点击选择文件",
-    "supportedFormats": "仅支持 .txt，不超过 20MB、50 万字；支持长篇分章或 3 万字内短篇直接上传",
+    "supportedFormats": "TXT 文件，最多 20 MB、400 万字、3,000 章。超过 3 万字需有章节标题。",
     "trialSupportedFormats": "仅支持 .txt，不超过 20MB，支持长篇分章或短篇全文直接上传；前 {{chapters}} 章合计不超过 {{characters}} 字",
     "titleLabel": "小说标题",
     "titlePlaceholder": "留空则使用文件名",
@@ -54,8 +67,8 @@
       "invalidType": "仅支持上传 .txt 文件",
       "tooLarge": "文件超过 20MB，请拆分后再上传",
       "trialTooLarge": "文件超过 20MB。免费试拆只拆前 {{chapters}} 章，可以只保留前 {{chapters}} 章再上传",
-      "tooManyCharacters": "字数超过 50 万，请拆分后再上传",
-      "tooManyCharactersCounted": "这本书约 {{wan}} 万字，超过 50 万字上限，请拆分后再上传",
+      "tooManyCharacters": "字数超过 400 万，请拆分后再上传",
+      "tooManyCharactersCounted": "这本书约 {{wan}} 万字，超过 400 万字上限，请拆分后再上传",
       "trialTooManyCharacters": "这本书前 {{chapters}} 章约有 {{chars}} 字，超过免费试拆 {{limit}} 字的上限。请删减到上限内再上传，或开通 Pro。"
     }
   },
@@ -239,12 +252,12 @@
   },
   "trialStart": "免费试拆前 {{chapters}} 章",
   "trialUploadNote": "免费试拆每个账号仅 1 次，提交成功后即消耗机会，之后失败或删书都不会恢复。整本上传即可，只拆前 {{chapters}} 章，合计不能超过 {{characters}} 字。",
-  "trialUsedBanner": "你已经用掉免费试拆（每个账号 1 次，只拆前 {{chapters}} 章）。开通 Pro 后，每月可以拆解更多参考小说，每本最多 50 万字。",
+  "trialUsedBanner": "你已经用掉免费试拆（每个账号 1 次，只拆前 {{chapters}} 章）。开通 Pro 后，每月可以拆解更多参考小说，每本最多 400 万字。",
   "trialSelectionCut": "这本书共 {{total}} 章，免费试拆只拆前 {{chapters}} 章，后 {{rest}} 章不拆。",
   "trialSelectionAll": "这本书共 {{total}} 章，会全部拆解。",
   "trialBookNote": "免费试拆：全书 {{total}} 章，只拆了前 {{chapters}} 章",
   "trialUsedEmptyTitle": "免费试拆已经用掉了",
-  "trialUsedEmptyBody": "开通 Pro 后，每月可以拆解参考小说，每本最多 50 万字；拆出的角色、设定和章节梗概写作时随时引用。",
+  "trialUsedEmptyBody": "开通 Pro 后，每月可以拆解参考小说，每本最多 400 万字；拆出的角色、设定和章节梗概写作时随时引用。",
   "teaserExampleSource": "拆解示例 ·《九天斩神诀》· 小知了 · 前 3 章",
   "trialLimits": "每个账号仅 1 次：前 {{chapters}} 章，合计不超过 {{characters}} 字。提交成功后即消耗机会。",
   "trialIncomplete": "这次试拆没有全部完成，已拆好的内容仍可查看；免费机会不会恢复，开通 Pro 后可以继续拆解。",

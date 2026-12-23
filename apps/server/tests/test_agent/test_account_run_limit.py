@@ -56,21 +56,21 @@ async def _release_all(results: list) -> None:
             await item.release()
 
 
-def test_limit_is_one_for_every_account():
-    assert limit.ACCOUNT_MAX_CONCURRENT_RUNS == 1
+def test_limit_supports_four_parallel_threads():
+    assert limit.ACCOUNT_MAX_CONCURRENT_RUNS == 4
 
 
 def test_heartbeat_renews_well_within_the_stale_window():
     assert limit.SLOT_HEARTBEAT_INTERVAL_S * 3 <= limit.SLOT_STALE_AFTER_S
 
 
-async def test_three_simultaneous_acquires_admit_exactly_one(backend):
+async def test_atomic_concurrent_acquires_reject_only_excess_tasks(backend):
     user_id = _user()
-    results = await _acquire_results(user_id, 3)
+    results = await _acquire_results(user_id, limit.ACCOUNT_MAX_CONCURRENT_RUNS + 2)
     try:
         slots = [item for item in results if isinstance(item, limit.AccountRunSlot)]
         refused = [item for item in results if isinstance(item, limit.AccountRunLimitExceeded)]
-        assert len(slots) == 1
+        assert len(slots) == limit.ACCOUNT_MAX_CONCURRENT_RUNS
         assert len(refused) == 2
     finally:
         await _release_all(results)
@@ -78,7 +78,7 @@ async def test_three_simultaneous_acquires_admit_exactly_one(backend):
 
 async def test_accounts_are_counted_independently(backend):
     first, second = _user(), _user()
-    first_slots = await _acquire_results(first, 1)
+    first_slots = await _acquire_results(first, limit.ACCOUNT_MAX_CONCURRENT_RUNS)
     second_slots = await _acquire_results(second, 1)
     try:
         assert all(isinstance(item, limit.AccountRunSlot) for item in [*first_slots, *second_slots])
@@ -93,37 +93,37 @@ async def test_release_frees_only_its_own_slot_and_is_idempotent(backend):
     one = await limit.acquire_account_run_slot(user_id)
     await one.release()
     await one.release()
-    two = await limit.acquire_account_run_slot(user_id)
+    two = await _acquire_results(user_id, limit.ACCOUNT_MAX_CONCURRENT_RUNS)
+    assert all(isinstance(item, limit.AccountRunSlot) for item in two)
     try:
         with pytest.raises(limit.AccountRunLimitExceeded):
             await limit.acquire_account_run_slot(user_id)
     finally:
-        await two.release()
+        await _release_all(two)
 
 
 async def test_crashed_slots_recover_after_the_stale_window(backend, monkeypatch):
     """进程被杀：心跳停了、finally 没跑。超过失效窗口后名额自动恢复。"""
     user_id = _user()
-    crashed = await _acquire_results(user_id, 1)
+    crashed = await _acquire_results(user_id, limit.ACCOUNT_MAX_CONCURRENT_RUNS)
     for slot in crashed:  # 进程死了：心跳停了
         slot._heartbeat_task.cancel()
 
     real_time = time.time
     monkeypatch.setattr(limit.time, "time", lambda: real_time() + limit.SLOT_STALE_AFTER_S + 1)
-    fresh = await limit.acquire_account_run_slot(user_id)
-    assert fresh is not None
+    fresh = await _acquire_results(user_id, limit.ACCOUNT_MAX_CONCURRENT_RUNS)
+    assert all(isinstance(item, limit.AccountRunSlot) for item in fresh)
     try:
-        # Once the recovered slot is taken (limit=1), a second concurrent run must be rejected.
         with pytest.raises(limit.AccountRunLimitExceeded):
             await limit.acquire_account_run_slot(user_id)
     finally:
-        await _release_all([fresh, *crashed])
+        await _release_all([*fresh, *crashed])
 
 
 async def test_renewed_long_run_keeps_its_slot_past_the_stale_window(backend, monkeypatch):
     """长任务一直续租：超过失效窗口也不会被回收。"""
     user_id = _user()
-    slots = await _acquire_results(user_id, 1)
+    slots = await _acquire_results(user_id, limit.ACCOUNT_MAX_CONCURRENT_RUNS)
     real_time = time.time
     try:
         monkeypatch.setattr(limit.time, "time", lambda: real_time() + limit.SLOT_STALE_AFTER_S - 1)
@@ -154,12 +154,13 @@ async def test_renew_cannot_resurrect_a_released_slot(backend):
     slot = await limit.acquire_account_run_slot(user_id)
     await slot.release()
     await slot.renew()  # 在途的续租晚于释放到达
-    other = await limit.acquire_account_run_slot(user_id)
+    other = await _acquire_results(user_id, limit.ACCOUNT_MAX_CONCURRENT_RUNS)
+    assert all(isinstance(item, limit.AccountRunSlot) for item in other)
     try:
         with pytest.raises(limit.AccountRunLimitExceeded):
             await limit.acquire_account_run_slot(user_id)
     finally:
-        await other.release()
+        await _release_all(other)
 
 
 async def test_lease_stops_renewing_past_the_hard_ceiling(backend, monkeypatch):
@@ -231,7 +232,7 @@ async def test_live_run_lookup_follows_the_slot_without_changing_it(backend, mon
     """运行状态查询只读名额：不回收、不续租，查过之后名额该在还在、该失效还失效。"""
     user_id = _user()
     assert await limit.account_has_live_run(user_id) is False
-    [slot] = await _acquire_results(user_id, 1)
+    slot = await limit.acquire_account_run_slot(user_id)
     assert await limit.account_has_live_run(user_id) is True
     assert await limit.account_has_live_run(_user()) is False
 
@@ -258,7 +259,7 @@ async def test_live_run_lookup_is_unknown_without_tracking_or_during_an_outage(m
 
 
 async def test_acquire_is_atomic_across_real_processes(real_redis):  # noqa: F811
-    """多个独立进程共用一个 Redis：6 个同时抢，只有 1 个进。"""
+    """多个独立进程共用一个 Redis：6 个同时抢，只有 4 个进。"""
     kwargs = real_redis.connection_pool.connection_kwargs
     connection = {key: kwargs[key] for key in ("path", "host", "port", "db") if key in kwargs}
     user_id = _user()
@@ -303,7 +304,7 @@ else:
                 process.kill()
         real_redis.delete(limit.account_runs_key(user_id), gate)
     verdicts = sorted(out.strip() for out, _err in outputs)
-    assert verdicts == ["admitted", "refused", "refused", "refused", "refused", "refused"], outputs
+    assert verdicts == ["admitted"] * 4 + ["refused"] * 2, outputs
 
 
 # ==================== process_stream 的真实生命周期（模型与工作流全部替身） ====================
@@ -340,18 +341,18 @@ def owner_and_project(db_session: Session):
 
 
 async def _assert_slot_count_free(user_id: str) -> None:
-    """唯一名额能拿到，说明之前的任务已经释放。"""
-    slots = await _acquire_results(user_id, 1)
+    """全部名额能拿到，说明之前的任务已经释放。"""
+    slots = await _acquire_results(user_id, limit.ACCOUNT_MAX_CONCURRENT_RUNS)
     assert all(isinstance(item, limit.AccountRunSlot) for item in slots), slots
     await _release_all(slots)
 
 
 async def _assert_slot_held(user_id: str) -> None:
-    """拿不到名额，说明之前的任务仍占着唯一名额。"""
-    results = await _acquire_results(user_id, 1)
+    """恰好缺一个名额，说明之前的任务仍在运行。"""
+    results = await _acquire_results(user_id, limit.ACCOUNT_MAX_CONCURRENT_RUNS)
     held = [item for item in results if isinstance(item, limit.AccountRunSlot)]
     await _release_all(results)
-    assert len(held) == 0, results
+    assert len(held) == limit.ACCOUNT_MAX_CONCURRENT_RUNS - 1, results
 
 
 async def _wait_all_background_cleanup() -> None:

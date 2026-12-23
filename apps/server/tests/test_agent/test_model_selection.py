@@ -70,7 +70,7 @@ async def test_real_stream_posts_only_to_selected_custom_model(client, db_sessio
 
     import httpx
 
-    from tests._factories import make_project, make_user
+    from tests._factories import make_chat_message, make_chat_session, make_file, make_project, make_user
 
     monkeypatch.setenv("MODEL_CREDENTIALS_ENCRYPTION_KEY", "k" * 40)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
@@ -106,6 +106,14 @@ async def test_real_stream_posts_only_to_selected_custom_model(client, db_sessio
     )
     user = make_user(db_session, "modelwriter")
     project = make_project(db_session, user.id)
+    source = make_project(db_session, user.id, name="异书")
+    cited = make_file(db_session, source.id, content="外部引用白鸽")
+    make_file(db_session, source.id, content="未授权黑鸦")
+    selected_chat = make_chat_session(db_session, user.id, project.id, is_active=False)
+    make_chat_message(db_session, selected_chat.id, content="此前讨论银桥")
+    make_chat_message(db_session, selected_chat.id, content="无关历史蓝天")
+    separate = make_chat_session(db_session, user.id, source.id)
+    active = make_chat_session(db_session, user.id, project.id)
     login = await client.post("/api/auth/login", data={"username": user.username, "password": "password123"})
     headers = {"Authorization": "Bearer " + login.json()["access_token"]}
     url = "/api/auth/me/model-connection"
@@ -137,8 +145,16 @@ async def test_real_stream_posts_only_to_selected_custom_model(client, db_sessio
     assert documents.status_code == 200
     member_id = next(doc["id"] for doc in documents.json()["entries"] if doc["path"] == "人物/40.md")
     metadata["chat_attachment_ids"] = [upload.json()["id"], documents.json()["id"]]
-    body = {"project_id": project.id, "message": "请阅读人物设定。", "metadata": metadata}
+    metadata.update({
+        "cross_project_files": [{"project_id": source.id, "file_id": cited.id}],
+        "history_session_ids": [selected_chat.id], "history_query": "银桥",
+    })
+    body = {"project_id": project.id, "session_id": active.id, "message": "请阅读人物设定。", "metadata": metadata}
     target = "/api/v1/agent/stream"
+    mixed = {**body, "session_id": separate.id}
+    assert (await client.post(target, headers=headers, json=mixed)).status_code == 404
+    forbidden = {**body, "metadata": {**metadata, "history_session_ids": [separate.id]}}
+    assert (await client.post(target, headers=headers, json=forbidden)).status_code == 404
     stale = {**body, "metadata": {**metadata, "model": "other"}}
     assert (await client.post(target, headers=headers, json=stale)).status_code == 422
     response = await client.post(target, headers=headers, json=body)
@@ -150,6 +166,8 @@ async def test_real_stream_posts_only_to_selected_custom_model(client, db_sessio
         assert json.loads(request.content)["model"] == "gpt-5"
         assert json.loads(request.content)["reasoning_effort"] == "medium"
     payload = json.loads(requests[0].content)
+    assert "外部引用白鸽" in str(payload["messages"]) and "此前讨论银桥" in str(payload["messages"])
+    assert "未授权黑鸦" not in str(payload["messages"]) and "无关历史蓝天" not in str(payload["messages"])
     assert member_id in str(payload["messages"]) and "设定.zip/人物/40.md" in str(payload["messages"])
     assert "原文结尾证据40" not in str(payload["messages"])
     second_turn = json.loads(requests[1].content)
@@ -166,3 +184,12 @@ async def test_real_stream_posts_only_to_selected_custom_model(client, db_sessio
     refs = json.loads(source["metadata"])["references"]
     assert refs["chat_upload_names"][documents.json()["id"]] == "设定.zip"
     assert "first-key" not in source["metadata"]
+    follow_up = {**body, "message": "再看一次", "metadata": {
+        key: value for key, value in metadata.items()
+        if key not in ("cross_project_files", "history_session_ids", "history_query", "chat_attachment_ids")
+    }}
+    follow_up_response = await client.post(target, headers=headers, json=follow_up)
+    assert "event: done" in follow_up_response.text, follow_up_response.text
+    follow_up_prompt = str(json.loads(requests[-1].content)["messages"])
+    assert "再看一次" in follow_up_prompt and "请阅读人物设定。" in follow_up_prompt
+    assert "外部引用白鸽" not in follow_up_prompt and "此前讨论银桥" not in follow_up_prompt

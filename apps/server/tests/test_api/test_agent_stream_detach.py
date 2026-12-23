@@ -244,6 +244,57 @@ async def test_stop_reaches_a_run_that_lost_its_connection(client: AsyncClient, 
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("by_token", [False, True])
+async def test_remote_stop_reaches_owner_with_no_local_registration(client, db_session, monkeypatch, by_token):
+    """The HTTP stop can land on another worker after headers or the SSE socket are lost."""
+    from agent.core import run_stop
+
+    _, project, user = await _login_with_project(client, db_session)
+    store = {}
+
+    class Mailbox:
+        def setex(self, key, ttl, value):
+            assert 0 < ttl <= 60
+            store[key] = value
+
+        def mget(self, keys):
+            return [store.get(key) for key in keys]
+
+        def get(self, key):
+            return store.get(key)
+
+        def delete(self, key):
+            store.pop(key, None)
+
+    async def frames():
+        yield _sse("session_started", {"session_id": "s1"})
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(run_stop, "_mailbox", lambda: Mailbox())
+    monkeypatch.setattr(run_stop, "POLL_SECONDS", 0.02)
+    service_patch, reserve, release, logs = _quota_patches(_FakeService(frames, provider_attempted=True))
+    token = _token()
+    with service_patch, reserve, release, logs:
+        response = await _start(db_session, user, project, run_token=token)
+        await anext(response.body_iterator)
+        await response.body_iterator.aclose()
+        run_id = response.headers["X-Agent-Run-ID"]
+        outcome = agent_api._running_streams[(user.id, run_id)].outcome
+        key = {"client_run_token": token} if by_token else {"agent_run_id": run_id}
+        with patch("api.agent._find_running_stream", return_value=None):
+            result = await agent_api.stop_stream(
+                body=agent_api.StopRequest(**key, keep_file_ids=["unsaved"]),
+                current_user=user, _rate_limit=0,
+            )
+        assert result.stop_requested is True
+        await asyncio.wait_for(response._relay.task, timeout=4)
+        assert outcome.stop_kind == "user_stopped"
+        assert outcome.keep_file_ids == {"unsaved"}
+        assert not store
+        await _settle_background()
+
+
+@pytest.mark.integration
 async def test_another_account_can_neither_stop_nor_see_the_run(client: AsyncClient, db_session):
     _auth, project, user = await _login_with_project(client, db_session)
     _other_auth, _other_project, other = await _login_with_project(client, db_session)
@@ -606,7 +657,7 @@ async def test_run_status_endpoint_requires_login_and_validates_ids(client: Asyn
     headers = {"Authorization": f"Bearer {auth}"}
     ok = await client.get("/api/v1/agent/runs/status", headers=headers)
     assert ok.status_code == 200
-    assert ok.json() == {"state": "idle", "run": None}
+    assert ok.json() == {"state": "idle", "run": None, "runs": []}
     bad = await client.get("/api/v1/agent/runs/status", params={"agent_run_id": "nope"}, headers=headers)
     assert bad.status_code == 422
 

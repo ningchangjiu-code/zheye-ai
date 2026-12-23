@@ -25,6 +25,7 @@ from sqlmodel.sql.expression import SelectOfScalar
 
 from agent.constants import coerce_bool
 from agent.tools.permissions import (
+    changed_during_turn,
     check_file_access_in_tool_context,
     check_project_ownership,
 )
@@ -1434,18 +1435,16 @@ class FileCRUD:
             )
 
             now = utcnow()
-            if recursive is True:
-                deleted = load_live_subtree_postorder(self.session, file)
-                for item in deleted:
-                    item.is_deleted = True
-                    item.deleted_at = now
-                    item.updated_at = advance_timestamp(item.updated_at, now=now)
-            else:
-                file.is_deleted = True
-                file.deleted_at = now
-                file.updated_at = advance_timestamp(file.updated_at, now=now)
-                deleted = [file]
-                self.session.add(file)
+            deleted = load_live_subtree_postorder(self.session, file) if recursive is True else [file]
+            for item in deleted:
+                if changed_during_turn(item, self.request_context):
+                    pending = self.request_context.pending_empty_file_version(item.id)
+                    if not pending or pending != item.updated_at.isoformat():
+                        raise ConcurrentFileWriteError("文件在本轮期间发生变更，未执行删除。")
+            for item in deleted:
+                item.is_deleted = True
+                item.deleted_at = now
+                item.updated_at = advance_timestamp(item.updated_at, now=now)
 
             # Keep postcommit logging and returned metadata independent of expired rows.
             project_id = file.project_id

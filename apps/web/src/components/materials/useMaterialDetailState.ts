@@ -128,11 +128,9 @@ export function useMaterialDetailState(novelId: string | undefined, isMobile: bo
     queryKey: subscriptionQueryKeys.status(),
     queryFn: () => subscriptionApi.getStatus(),
   });
-  const canRetry =
-    hasMaterialsLibraryAccess(
-      subscriptionStatus?.features as Record<string, unknown> | undefined,
-      subscriptionStatus?.tier,
-    ) === true;
+  const features = subscriptionStatus?.features as Record<string, unknown> | undefined;
+  const chapterOnly = features?.materials_chapter_only === true;
+  const canRetry = !chapterOnly && hasMaterialsLibraryAccess(features, subscriptionStatus?.tier) === true;
   useRefreshMaterialLibraryOnCompletion(material ? [material] : undefined);
 
   const handleRetry = async () => {
@@ -168,10 +166,14 @@ export function useMaterialDetailState(novelId: string | undefined, isMobile: bo
     }
   };
 
-  const handleExport = async () => {
+  const handleExport = async (original: boolean) => {
     if (!novelId || !material) return;
     setIsExporting(true);
     try {
+      if (original) {
+        await materialsApi.downloadOriginal(novelId, material.title);
+        return;
+      }
       await materialsApi.exportBreakdown(novelId, material.title);
       toast.success(
         t("materials:export.success", {
@@ -618,6 +620,7 @@ export function useMaterialDetailState(novelId: string | undefined, isMobile: bo
     materialError,
     refetchMaterial,
     canRetry,
+    chapterOnly,
     isRetrying,
     isExporting,
     handleRetry,

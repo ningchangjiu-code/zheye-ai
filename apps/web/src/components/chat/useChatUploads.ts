@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import type { ClipboardEvent, DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { authenticatedFetch, readApiError } from "../../lib/apiClient";
+import { MAX_TEXT_UPLOAD, prepareUpload, RESUMABLE_THRESHOLD, type UploadProgress } from "../../lib/resumableUpload";
 import { toast } from "../../lib/toast";
 
 export type UploadEntry = {
   id: string;
   path: string;
   chars: number;
-  preview: string;
+  preview?: string;
   mime_type?: string;
 };
 
@@ -19,41 +20,86 @@ export type ChatUpload = {
   file: File;
   parsed?: ParsedUpload;
   error?: string;
+  progress?: UploadProgress;
+  paused?: boolean;
+  restored?: boolean;
 };
 
 function localFiles(event: DragEvent) {
   return Array.from(event.dataTransfer.types ?? []).includes("Files") || event.dataTransfer.files?.length > 0;
 }
 
-export function useChatUploads(projectId: string | null, userId: string | null) {
+type UploadQueue = {
+  items: ChatUpload[];
+  pending: Map<number, AbortController>;
+  listeners: Set<() => void>;
+};
+
+const queues = new Map<string, UploadQueue>();
+let nextKey = 0;
+
+function getQueue(key: string): UploadQueue {
+  const existing = queues.get(key);
+  if (existing) return existing;
+  const queue: UploadQueue = { items: [], pending: new Map(), listeners: new Set() };
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    if (saved?.expires > Date.now() && Array.isArray(saved.attachments)) {
+      queue.items = saved.attachments.map(({ name, parsed }: { name: string; parsed: ParsedUpload }) => ({
+        key: ++nextKey, file: new File([], name), parsed, restored: true,
+      }));
+    }
+  } catch {
+    // A blocked session store only affects reloading, not live tab switches.
+  }
+  queues.set(key, queue);
+  return queue;
+}
+
+function persistParsed(key: string, items: ChatUpload[]) {
+  const attachments = items.flatMap(item => item.parsed ? [{
+    name: item.file.name,
+    parsed: {
+      ...item.parsed,
+      entries: item.parsed.entries.map(({ id, path, chars, mime_type }) => ({ id, path, chars, mime_type })),
+    },
+  }] : []);
+  try {
+    if (attachments.length) {
+      sessionStorage.setItem(key, JSON.stringify({ attachments, expires: Date.now() + 24 * 3600_000 }));
+    } else {
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // The in-memory queue can still finish uploads when web storage is full.
+  }
+}
+
+export function useChatUploads(projectId: string | null, userId: string | null, scopeKey?: string) {
   const { i18n } = useTranslation();
   const english = i18n?.language?.startsWith("en");
-  const [items, setItems] = useState<ChatUpload[]>([]);
   const [dragging, setDragging] = useState(false);
-  const nextKey = useRef(0);
-  const current = useRef<ChatUpload[]>([]);
-  const pending = useRef(new Map<number, AbortController>());
+  const key = "folio-attachments:" + JSON.stringify([userId, projectId, scopeKey]);
+  const queue = useMemo(() => getQueue(key), [key]);
+  const subscribe = useCallback((listener: () => void) => {
+    queue.listeners.add(listener);
+    return () => { queue.listeners.delete(listener); };
+  }, [queue]);
+  const items = useSyncExternalStore(subscribe, () => queue.items);
   const root = `/api/v1/projects/${encodeURIComponent(projectId || "")}/chat-attachments`;
 
-  const change = useCallback((next: ChatUpload[]) => {
-    current.current = next;
-    setItems(next);
-  }, []);
+  const change = useCallback((next: ChatUpload[], persist = true) => {
+    queue.items = next;
+    if (persist) persistParsed(key, next);
+    queue.listeners.forEach(listener => listener());
+  }, [queue, key]);
 
   const reset = useCallback(() => {
-    for (const controller of pending.current.values()) controller.abort();
-    pending.current.clear();
+    for (const controller of queue.pending.values()) controller.abort();
+    queue.pending.clear();
     change([]);
     setDragging(false);
-  }, [change]);
-
-  useEffect(() => {
-    reset();
-    const requests = pending.current;
-    return () => {
-      for (const controller of requests.values()) controller.abort();
-    };
-  }, [projectId, userId, reset]);
+  }, [change, queue]);
 
   const discard = useCallback((id: string) => {
     // Abandoned uploads are also reclaimed on a subsequent upload after 24h.
@@ -61,14 +107,21 @@ export function useChatUploads(projectId: string | null, userId: string | null) 
   }, [root]);
 
   const pump = useCallback(function startNext() {
-    for (const item of current.current) {
-      if (pending.current.size >= 3) break;
-      if (item.error || item.parsed || pending.current.has(item.key)) continue;
+    for (const item of queue.items) {
+      if (queue.pending.size >= 3) break;
+      if (item.paused || item.error || item.parsed || queue.pending.has(item.key)) continue;
       const controller = new AbortController();
-      pending.current.set(item.key, controller);
+      queue.pending.set(item.key, controller);
       const parse = async () => {
-        const body = new FormData();
-        body.append("file", item.file);
+        let body: FormData;
+        if (item.file.size < RESUMABLE_THRESHOLD) {
+          body = new FormData();
+          body.append("file", item.file);
+        } else {
+          body = await prepareUpload(item.file, `chat:${projectId}:${key}`, progress => {
+            change(queue.items.map(entry => entry.key === item.key ? { ...entry, progress } : entry), false);
+          }, controller.signal);
+        }
         const response = await authenticatedFetch(root, {
           method: "POST", body, signal: controller.signal,
         }, { includeLanguage: true });
@@ -80,43 +133,52 @@ export function useChatUploads(projectId: string | null, userId: string | null) 
       };
       void parse().then(parsed => {
         if (controller.signal.aborted) return;
-        change(current.current.map(entry => entry.key === item.key ? { ...entry, parsed } : entry));
+        change(queue.items.map(entry => entry.key === item.key ? { ...entry, parsed, progress: undefined } : entry));
       }).catch(error => {
         if (controller.signal.aborted) return;
         const reason = error instanceof Error ? error.message : english ? "Upload failed" : "上传失败";
-        change(current.current.map(entry => entry.key === item.key ? { ...entry, error: reason } : entry));
+        change(queue.items.map(entry => entry.key === item.key ? { ...entry, error: reason } : entry));
       }).finally(() => {
         if (controller.signal.aborted) return;
-        pending.current.delete(item.key);
+        queue.pending.delete(item.key);
         startNext();
       });
     }
-  }, [change, root, english]);
+  }, [change, root, english, queue, projectId, key]);
 
   const add = useCallback((files: File[]) => {
     if (!projectId || !files.length) return;
-    if (files.length + current.current.length > 20) {
+    if (files.length + queue.items.length > 20) {
       toast.info(english ? "Choose up to 20 attachments." : "一次最多添加 20 个附件，请分批选择。");
       return;
     }
-    change([...current.current, ...files.map(file => ({
-      key: ++nextKey.current, file,
-      error: file.size > 20 * 1024 * 1024 ? (english ? "Exceeds 20 MB" : "超过 20 MB") : undefined,
+    change([...queue.items, ...files.map(file => ({
+      key: ++nextKey, file,
+      error: file.size > MAX_TEXT_UPLOAD ? (english ? "Exceeds 20 MB" : "超过 20 MB") : undefined,
     }))]);
     pump();
-  }, [change, pump, projectId, english]);
+  }, [change, pump, projectId, english, queue]);
 
   const remove = useCallback((item: ChatUpload) => {
-    pending.current.get(item.key)?.abort();
-    pending.current.delete(item.key);
-    change(current.current.filter(entry => item.key !== entry.key));
+    queue.pending.get(item.key)?.abort();
+    queue.pending.delete(item.key);
+    change(queue.items.filter(entry => item.key !== entry.key));
     if (item.parsed) discard(item.parsed.id);
     pump();
-  }, [change, discard, pump]);
+  }, [change, discard, pump, queue]);
 
   const clearSent = useCallback((ids: string[]) => {
-    change(current.current.filter(entry => !entry.parsed || !ids.includes(entry.parsed.id)));
-  }, [change]);
+    change(queue.items.filter(entry => !entry.parsed || !ids.includes(entry.parsed.id)));
+  }, [change, queue]);
+
+  const togglePause = useCallback((item: ChatUpload) => {
+    queue.pending.get(item.key)?.abort();
+    queue.pending.delete(item.key);
+    change(queue.items.map(entry => entry.key === item.key
+      ? { ...entry, paused: !entry.paused && !entry.error, error: undefined }
+      : entry), false);
+    pump();
+  }, [change, queue, pump]);
 
   const events = {
     onDragEnter(event: DragEvent) {
@@ -155,7 +217,7 @@ export function useChatUploads(projectId: string | null, userId: string | null) 
       add(files);
     },
   };
-  return { items, events, dragging, reset, clearSent, add, remove, projectId };
+  return { items, events, dragging, reset, clearSent, add, remove, togglePause, projectId };
 }
 
 export type ChatUploads = ReturnType<typeof useChatUploads>;

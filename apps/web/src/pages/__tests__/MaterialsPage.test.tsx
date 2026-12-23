@@ -628,6 +628,18 @@ describe("MaterialsPage", () => {
     expect(mockGetCatalog).not.toHaveBeenCalled();
   });
 
+  it("labels indexed books and offers chapter import without a worker", async () => {
+    mockGetStatus.mockResolvedValue({
+      tier: "free",
+      features: { materials_library_access: true, materials_chapter_only: true },
+    });
+    mockList.mockResolvedValue([{ id: "1", title: "青山", status: "indexed", chapters_count: 400 }]);
+    render(<MaterialsPage />, { wrapper: createWrapper() });
+    expect(await screen.findByText("已分章")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "materials:upload" }));
+    expect(await screen.findByRole("button", { name: "上传并分章" })).toBeInTheDocument();
+  });
+
   it("allows retrying a material with partial decomposition errors", async () => {
     mockList.mockResolvedValueOnce([{
       id: "partial-novel", title: "Partial Novel", status: "completed_with_errors",
@@ -735,6 +747,26 @@ describe("MaterialsPage", () => {
     resolveUpload();
   });
 
+  it("shows confirmed bytes, pauses a chunked transfer and resumes the same book", async () => {
+    mockUpload.mockImplementationOnce((file, _title, onProgress, signal: AbortSignal) => {
+      onProgress({ phase: "uploading", total: file.size, loaded: file.size / 2, bytesPerSecond: 1024, name: file.name });
+      return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    });
+    render(<MaterialsPage />, { wrapper: createWrapper() });
+    fireEvent.click(await screen.findByRole("button", { name: "materials:upload" }));
+    const book = new File(["书".repeat(300_000)], "风雨.txt", { type: "text/plain" });
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [book] },
+    });
+    await screen.findByText(book.name);
+    fireEvent.click(screen.getByRole("button", { name: "materials:uploadModal.upload" }));
+    expect(await screen.findByRole("progressbar")).toHaveAttribute("value", String(book.size / 2));
+    fireEvent.click(screen.getByRole("button", { name: "暂停上传" }));
+    fireEvent.click(await screen.findByRole("button", { name: "继续上传" }));
+    await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(2));
+    expect(mockUpload.mock.calls[1][0]).toBe(book);
+  });
+
   it("supports keyboard navigation for opening material detail cards", async () => {
     mockList.mockResolvedValueOnce([
       {
@@ -791,7 +823,7 @@ describe("MaterialsPage", () => {
     });
   });
 
-  it("shows an inline error before upload when the selected file exceeds 300k characters", async () => {
+  it("shows an inline error before upload when the selected file exceeds the character limit", async () => {
     render(<MaterialsPage />, { wrapper: createWrapper() });
 
     const openUploadButton = await screen.findByRole("button", {

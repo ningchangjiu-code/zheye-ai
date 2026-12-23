@@ -41,6 +41,12 @@ export async function mockResponsiveApi(page: Page, tier: 'free' | 'pro' = 'free
             data = responsiveProjects;
         else if (path.endsWith('/file-tree'))
             data = { tree };
+        else if (path === '/api/v1/chat/recent')
+            data = { sessions: [], has_more: false };
+        else if (path.match(/^\/api\/v1\/chat\/session\/[^/]+(?:\/history\/primary)?$/))
+            data = { id: 'primary', project_id: path.split('/')[5], user_id: responsiveUser.id, title: '写作讨论', kind: 'normal' };
+        else if (path.endsWith('/history/primary/recent'))
+            data = messages.map(message => ({ ...message, session_id: 'primary' }));
         else if (path.endsWith('/recent'))
             data = messages;
         else if (path.endsWith('/agent/suggest'))

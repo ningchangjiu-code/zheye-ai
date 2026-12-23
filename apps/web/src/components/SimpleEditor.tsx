@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
+import { LazyMarkdown } from "./LazyMarkdown";
 import { DiffToolbar } from "./DiffToolbar";
 import { EditorStreamingBanner, EditorStreamingCanvasWaiting } from "./EditorStreamingWaiting";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -13,7 +14,7 @@ import { EditorTitleBar } from "./editor/EditorTitleBar";
 import {
   EditorAnnotationDialog,
   EditorAnnotationPanel,
-  EditorFloatingToolbar,
+  EditorToolsMenu,
   EditorSettingsPanel,
   FindReplaceDialog,
   PhonePreview,
@@ -115,6 +116,9 @@ export const SimpleEditor = ({
   const english = /^en(?:-|$)/i.test(typeof document !== "undefined" ? document.documentElement.lang : "");
   const [preferences, setPreferences] = useState<EditorPreferences>(() => readEditorPreferences(projectId));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const isResource = Boolean(fileType && fileType !== "draft" && fileType !== "script");
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const previewResource = isResource && previewFile === fileId;
   const [previewOpen, setPreviewOpen] = useState(false);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [annotationsOpen, setAnnotationsOpen] = useState(false);
@@ -167,6 +171,7 @@ export const SimpleEditor = ({
   }, [isReviewMode]);
 
   const focusEditorBody = useCallback(() => {
+    setPreviewFile(null);
     textareaRef.current?.focus();
   }, []);
 
@@ -579,6 +584,7 @@ export const SimpleEditor = ({
         ref={contentAreaRef}
         data-editor-scroll-container="true"
         onScroll={handleContentScroll}
+        data-resource={isResource}
         data-paper-tone={preferences.paperTone}
         data-layout={preferences.layoutMode}
         data-font={preferences.fontFamily}
@@ -593,9 +599,19 @@ export const SimpleEditor = ({
         } as React.CSSProperties}
       >
         <div className="fy-manuscript-paper">
-      {!isReviewMode && fileType && fileType !== "draft" && fileType !== "script" && (
+      {!isReviewMode && isResource && (
         <div className="fy-resource-kind flex items-center justify-between gap-2">
           <span>{t(`common:fileTypes.${fileType}`, { defaultValue: t(`editor:resourceExplorer.typeNames.${fileType}`) })}</span>
+          {fileId && <button
+            type="button" disabled={dictating}
+            aria-pressed={previewResource}
+            onClick={() => {
+              dropSelection();
+              setPreviewFile(previewResource ? null : fileId);
+            }}
+          >
+            {previewResource ? (english ? "Edit source" : "编辑源码") : (english ? "Markdown preview" : "Markdown 预览")}
+          </button>}
           {onDiscussFile && fileId && <button
             type="button" data-testid="discuss-resource"
             className="rounded-full border border-current px-3 py-1 text-sm hover:bg-[hsl(var(--accent-primary)/0.06)] disabled:opacity-50"
@@ -640,7 +656,8 @@ export const SimpleEditor = ({
             {!hasNonWhitespace(content) && !readOnly && !isStreaming && emptyHint && (
               <EditorEmptyHint renderHint={emptyHint} onFocusEditor={focusEditorBody} />
             )}
-            <div className="relative">
+            {previewResource && <LazyMarkdown className="fy-resource-prose" skipHtml>{displayContent}</LazyMarkdown>}
+            <div className="relative" hidden={previewResource}>
               <textarea
                 ref={textareaRef}
                 value={displayContent}
@@ -688,23 +705,6 @@ export const SimpleEditor = ({
         </div>
       </div>
 
-      {!isReviewMode && (
-        <EditorFloatingToolbar
-          english={english}
-          readAloud={readAloud}
-          dictating={dictating}
-          disabled={readOnly || isStreaming}
-          onToggleFocus={isMobile ? undefined : () => window.dispatchEvent(new CustomEvent("folio:toggle-focus"))}
-          onOpenPreview={() => setPreviewOpen(true)}
-          onToggleDictation={toggleDictation}
-          onToggleReadAloud={toggleReadAloud}
-          onOpenFindReplace={() => setFindReplaceOpen(true)}
-          onOpenAnnotations={() => setAnnotationsOpen((open) => !open)}
-          annotationCount={annotationRecords.length}
-          onToggleSettings={() => setSettingsOpen((open) => !open)}
-        />
-      )}
-
       {!isReviewMode && settingsOpen && (
         <EditorSettingsPanel
           english={english}
@@ -733,6 +733,7 @@ export const SimpleEditor = ({
       />
       <PhonePreview
         open={previewOpen}
+        resource={isResource}
         english={english}
         title={title}
         content={displayContent}
@@ -769,7 +770,22 @@ export const SimpleEditor = ({
           onOpenVersionHistory={handleOpenVersionHistory}
           onStartNaturalPolish={handleStartNaturalPolish}
           onSave={handleStatusBarSave}
-        />
+        >
+          <EditorToolsMenu
+            english={english}
+            readAloud={readAloud}
+            dictating={dictating}
+            disabled={readOnly || isStreaming}
+            mobile={isMobile}
+            onOpenPreview={() => setPreviewOpen(true)}
+            onToggleDictation={() => { setPreviewFile(null); toggleDictation(); }}
+            onToggleReadAloud={toggleReadAloud}
+            onOpenFindReplace={() => { setPreviewFile(null); setFindReplaceOpen(true); }}
+            onOpenAnnotations={() => setAnnotationsOpen((open) => !open)}
+            annotationCount={annotationRecords.length}
+            onToggleSettings={() => setSettingsOpen((open) => !open)}
+          />
+        </EditorStatusBar>
       )}
 
       {/* Version History Modal */}

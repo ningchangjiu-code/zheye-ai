@@ -2,9 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   BookOpenText,
   CaseSensitive,
-  ChevronDown,
+  Ellipsis,
   Expand,
-  Focus,
   Minus,
   Mic,
   MessageSquareText,
@@ -13,6 +12,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { LazyMarkdown } from "../LazyMarkdown";
 import { Modal } from "../ui/Modal";
 import type {
   EditorFontFamily,
@@ -23,9 +23,9 @@ import type {
 } from "./editorPreferences";
 
 const labels = (english: boolean) => english ? {
-  tools: "Editor tools", layout: "Typography", focus: "Focus mode", preview: "Reading preview",
+  tools: "Editor tools", layout: "Typography", preview: "Reading preview",
   dictation: "Dictation", stopDictation: "Stop dictation", listen: "Read aloud", stopListen: "Stop reading",
-  textTools: "Text tools", findReplace: "Find and replace", annotations: "Notes and highlights", settings: "Editor settings", close: "Close",
+  findReplace: "Find and replace", annotations: "Notes and highlights", settings: "Editor settings", close: "Close",
   fonts: "Manuscript font", songti: "Chinese serif", serif: "Serif", sans: "Sans serif",
   fontSize: "Font size", lineHeight: "Line spacing", paragraphSpacing: "Paragraph spacing",
   indentation: "First-line indent", width: "Text width", sideMargin: "Side margin", pageMargin: "Page margin",
@@ -35,9 +35,9 @@ const labels = (english: boolean) => english ? {
   replace: "Replace", replaceAll: "Replace all", done: "Done", noMatch: "No matches", matches: "matches",
   previewHint: "Live chapter preview", closePreview: "Close preview", chapter: "Chapter",
 } : {
-  tools: "编辑工具", layout: "排版", focus: "专注模式", preview: "阅读预览",
+  tools: "编辑工具", layout: "排版", preview: "阅读预览",
   dictation: "听写", stopDictation: "停止听写", listen: "朗读", stopListen: "停止朗读",
-  textTools: "文本工具", findReplace: "查找与替换", annotations: "批注与高亮", settings: "编辑器设置", close: "关闭",
+  findReplace: "查找与替换", annotations: "批注与高亮", settings: "编辑器设置", close: "关闭",
   fonts: "正文用字", songti: "宋体", serif: "衬线体", sans: "无衬线体",
   fontSize: "字号", lineHeight: "行距", paragraphSpacing: "段间距", indentation: "首行缩进",
   width: "版心宽度", sideMargin: "左右页边距", pageMargin: "上下页边距", heading: "章节标题",
@@ -48,12 +48,12 @@ const labels = (english: boolean) => english ? {
   previewHint: "实时章节预览", closePreview: "关闭预览", chapter: "章节",
 };
 
-interface EditorFloatingToolbarProps {
+interface EditorToolsMenuProps {
   english: boolean;
   readAloud: boolean;
   dictating: boolean;
   disabled: boolean;
-  onToggleFocus?: () => void;
+  mobile: boolean;
   onOpenPreview: () => void;
   onToggleDictation: () => void;
   onToggleReadAloud: () => void;
@@ -63,7 +63,7 @@ interface EditorFloatingToolbarProps {
   onToggleSettings: () => void;
 }
 
-export function EditorFloatingToolbar(props: EditorFloatingToolbarProps) {
+export function EditorToolsMenu(props: EditorToolsMenuProps) {
   const t = labels(props.english);
   const [textToolsOpen, setTextToolsOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -76,45 +76,45 @@ export function EditorFloatingToolbar(props: EditorFloatingToolbarProps) {
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [textToolsOpen]);
   return (
-    <div className="fy-editor-toolbar-wrap">
-      <div className="fy-editor-toolbar" role="toolbar" aria-label={t.tools}>
-        <button type="button" aria-label={t.layout} title={t.layout} onClick={props.onToggleSettings} disabled={props.disabled}>
-          <CaseSensitive aria-hidden="true" /><span>{t.layout}</span>
-        </button>
-        {props.onToggleFocus && <button type="button" aria-label={t.focus} title={t.focus} onClick={props.onToggleFocus}>
-          <Focus aria-hidden="true" /><span>{t.focus}</span>
-        </button>}
-        <button type="button" aria-label={t.preview} title={t.preview} onClick={props.onOpenPreview}>
-          <BookOpenText aria-hidden="true" /><span>{t.preview}</span>
-        </button>
-        <button type="button" aria-label={props.dictating ? t.stopDictation : t.dictation} title={props.dictating ? t.stopDictation : t.dictation} onClick={props.onToggleDictation} disabled={props.disabled} aria-pressed={props.dictating}>
-          <Mic aria-hidden="true" /><span>{props.dictating ? t.stopDictation : t.dictation}</span>
-        </button>
-        <button type="button" aria-label={props.readAloud ? t.stopListen : t.listen} title={props.readAloud ? t.stopListen : t.listen} onClick={props.onToggleReadAloud} disabled={props.disabled} aria-pressed={props.readAloud}>
-          {props.readAloud ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}<span>{props.readAloud ? t.stopListen : t.listen}</span>
-        </button>
-        <div className="fy-editor-toolbar-menu" ref={menu} onKeyDown={(event) => {
-          if (event.key === "Escape" && textToolsOpen) {
-            event.preventDefault();
-            setTextToolsOpen(false);
-            menu.current?.querySelector("button")?.focus();
-          }
+    <div className="fy-editor-toolbar-menu" ref={menu}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setTextToolsOpen(false);
+      }}
+      onKeyDown={event => {
+        if (event.key === "Escape" && textToolsOpen) {
+          event.preventDefault();
+          event.stopPropagation();
+          setTextToolsOpen(false);
+          menu.current?.querySelector("button")?.focus();
+        }
+      }}>
+      <button type="button" aria-label={t.tools} title={t.tools} aria-expanded={textToolsOpen}
+        onClick={() => setTextToolsOpen(open => !open)}>
+        {props.dictating ? <Mic /> : props.readAloud ? <Volume2 /> : <Ellipsis />}<span>{t.tools}</span>
+      </button>
+      {textToolsOpen && (
+        <div className="fy-editor-toolbar-popover" onClick={() => {
+          setTextToolsOpen(false);
+          menu.current?.querySelector("button")?.focus();
         }}>
-          <button type="button" aria-label={t.textTools} title={t.textTools} aria-expanded={textToolsOpen} onClick={() => setTextToolsOpen((open) => !open)}>
-            <span>{t.textTools}</span><ChevronDown size={13} aria-hidden="true" />
+          {props.mobile && <>
+            <button type="button" onClick={props.onToggleSettings}><CaseSensitive />{t.layout}</button>
+            <button type="button" onClick={props.onOpenPreview}><BookOpenText />{t.preview}</button>
+          </>}
+          <button type="button" disabled={props.disabled} onClick={props.onOpenFindReplace}>
+            <CaseSensitive />{t.findReplace}
           </button>
-          {textToolsOpen && (
-            <div className="fy-editor-toolbar-popover" role="menu" aria-label={t.textTools}>
-              <button type="button" role="menuitem" disabled={props.disabled} onClick={() => { setTextToolsOpen(false); props.onOpenFindReplace(); }}>
-                <CaseSensitive size={15} aria-hidden="true" />{t.findReplace}
-              </button>
-              <button type="button" role="menuitem" onClick={() => { setTextToolsOpen(false); props.onOpenAnnotations(); }}>
-                <MessageSquareText size={15} aria-hidden="true" />{t.annotations}{props.annotationCount ? ` · ${props.annotationCount}` : ""}
-              </button>
-            </div>
-          )}
+          <button type="button" onClick={props.onOpenAnnotations}>
+            <MessageSquareText />{t.annotations}{props.annotationCount ? ` · ${props.annotationCount}` : ""}
+          </button>
+          <button type="button" onClick={props.onToggleDictation} disabled={props.disabled && !props.dictating} aria-pressed={props.dictating}>
+            <Mic />{props.dictating ? t.stopDictation : t.dictation}
+          </button>
+          <button type="button" onClick={props.onToggleReadAloud} aria-pressed={props.readAloud}>
+            {props.readAloud ? <VolumeX /> : <Volume2 />}{props.readAloud ? t.stopListen : t.listen}
+          </button>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -259,6 +259,7 @@ export function FindReplaceDialog({ open, english, matchCount, onClose, onReplac
 }
 
 interface PhonePreviewProps {
+  resource: boolean;
   open: boolean;
   english: boolean;
   title: string;
@@ -267,7 +268,7 @@ interface PhonePreviewProps {
   onClose: () => void;
 }
 
-export function PhonePreview({ open, english, title, content, preferences, onClose }: PhonePreviewProps) {
+export function PhonePreview({ open, resource, english, title, content, preferences, onClose }: PhonePreviewProps) {
   const t = labels(english);
   const [width, setWidth] = useState(390);
   const [night, setNight] = useState(() => document.documentElement.classList.contains("dark"));
@@ -284,7 +285,7 @@ export function PhonePreview({ open, english, title, content, preferences, onClo
         <div className={`fy-phone-frame ${night ? "is-night" : ""}`} style={{ width: `min(${width}px, 100%)` }}>
           {open && <article className="fy-phone-page" style={{ fontFamily: family, fontSize: `${Math.max(16, preferences.fontSize - 1)}px`, lineHeight: preferences.lineHeight }}>
             <h2 style={{ textAlign: preferences.titleAlignment }}>{title || t.chapter}</h2>
-            <div className="fy-phone-copy">{content.split("\n").map((paragraph, index) => <p key={`${index}-${paragraph.slice(0, 12)}`} style={{ textIndent: `${preferences.firstLineIndent}em`, marginBlockEnd: `${preferences.paragraphSpacing}em` }}>{paragraph || "\u00a0"}</p>)}</div>
+            {resource ? <LazyMarkdown className="fy-resource-prose" skipHtml>{content}</LazyMarkdown> : <div className="fy-phone-copy">{content.split("\n").map((paragraph, index) => <p key={`${index}-${paragraph.slice(0, 12)}`} style={{ textIndent: `${preferences.firstLineIndent}em`, marginBlockEnd: `${preferences.paragraphSpacing}em` }}>{paragraph || "\u00a0"}</p>)}</div>}
           </article>}
         </div>
       </Modal.Body>

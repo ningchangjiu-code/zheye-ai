@@ -55,6 +55,7 @@ from agent.core.round_outcome import (
     record_round_outcome,
     remove_empty_placeholders,
 )
+from agent.core.run_stop import PENDING_STOP_TTL_S, forward_stop, watch_stops
 from agent.core.server_drain import add_drain_listener, is_draining
 from agent.core.sse_pump import SSEStreamPump, StreamDeadlineExceeded, StreamStoppedByUser
 from agent.core.steering import SteeringSessionBusyError
@@ -129,7 +130,7 @@ STEER_RATE_LIMIT_WINDOW_SECONDS = 3600
 STOP_RATE_LIMIT_MAX_REQUESTS = 240
 STOP_RATE_LIMIT_WINDOW_SECONDS = 3600
 # 断线后前端按几秒一次查询这一轮还在不在跑（一轮最长 13 分钟），不触发 LLM。
-RUN_STATUS_RATE_LIMIT_MAX_REQUESTS = 1500
+RUN_STATUS_RATE_LIMIT_MAX_REQUESTS = 6000
 RUN_STATUS_RATE_LIMIT_WINDOW_SECONDS = 3600
 
 # 作者主动停止后，服务端在仍然打开的连接上发出的停止卡片（workflow_stopped）。
@@ -166,24 +167,30 @@ class _RunningStream:
     outcome: RunOutcome
     tracker: StreamBillingTracker | None = None
     project_id: str = ""
+    requested_session_id: str | None = None
     # 前端为这次请求生成的标识：响应头还没到（拿不到 run id）时也能据此停止 / 查询。
     client_run_token: str | None = None
     # 断线续跑的属主任务；不支持续跑的请求（旧标签页、开关关闭）为 None。
     relay: DetachableStream | None = None
     started_at: float = field(default_factory=time.monotonic)
 
+    def request_stop(self, keep_file_ids: list[str]) -> bool:
+        if self.tracker is not None and self.tracker.saw_terminal_event:
+            return False
+        self.outcome.stop_kind = STOP_KIND_USER_STOPPED
+        self.outcome.keep_file_ids.update(keep_file_ids)
+        self.pump.request_stop()
+        return True
+
 
 # 进行中的 /stream：(user_id, agent_run_id) → 该请求的 SSE 泵与收尾信息，供 /stop 找到并停止。
-# 按用户命名，拿到别人的 run id 也停不了。生产只有一个 API 进程（WEB_CONCURRENCY=1）；
-# 停止请求落到别的进程（如发布交接期间）时找不到运行，前端随即断开，按断线结算
-# （发布交接期间断线不续跑，见 stream_request 里的 _keep_running_after_detach）。
+# 按用户命名。停止请求优先直达本进程里的泵，跨进程的停止通过 Redis 转给属主。
 _running_streams: dict[tuple[str, str], _RunningStream] = {}
 # 断线续跑的属主任务（连接还在的和已经脱离的都在）：关机前要等它们收尾。
 _stream_owners: set[DetachableStream] = set()
 
 # 按前端标识送来、当时还找不到运行的停止（请求刚发出、这一轮还没登记）：记一小段时间，
 # 这一轮登记时照办。否则「刚发出就点停止」会变成断线，而断线现在会继续跑完。
-PENDING_STOP_TTL_S = 60.0
 _pending_stops: dict[tuple[str, str], tuple[float, list[str]]] = {}
 
 
@@ -209,8 +216,9 @@ def _find_running_stream(
 ) -> tuple[str, _RunningStream] | None:
     if agent_run_id:
         running = _running_streams.get((user_id, agent_run_id))
-        if running is not None:
-            return agent_run_id, running
+        # The server run id is authoritative. A stale or mismatched client token
+        # must never redirect a stop to another conversation.
+        return (agent_run_id, running) if running is not None else None
     if client_run_token:
         for (owner_id, run_id), running in _running_streams.items():
             if owner_id == user_id and running.client_run_token == client_run_token:
@@ -1314,6 +1322,8 @@ AGENT_METADATA_MAX_LIST_ITEMS = 20
 # metadata 整体序列化后的字符上限（引用片段会带正文）。
 AGENT_METADATA_MAX_CHARS = 100000
 _AGENT_METADATA_LIST_KEYS = (
+    "cross_project_files",
+    "history_session_ids",
     "chat_attachment_ids",
     "attached_file_ids",
     "attached_library_materials",
@@ -1332,6 +1342,7 @@ class AgentRequest(BaseModel):
     )
     session_id: str | None = Field(
         default=None,
+        min_length=1, max_length=128, pattern=r"^\S+$",
         description="Optional session ID for steering continuity",
     )
     selected_text: str | None = Field(
@@ -1470,6 +1481,7 @@ class RunStatusResponse(BaseModel):
 
     state: str
     run: RunStatusRun | None = None
+    runs: list[RunStatusRun] = Field(default_factory=list)
 
 
 # ==================== Endpoints ====================
@@ -1529,6 +1541,15 @@ async def stream_request(
     from services.features.model_preference_service import resolve_selection
 
     def validate_inputs(check_session: Session):
+        from services.chat_session_service import generation_target
+        from services.conversation_sources import check_sources
+
+        if body.session_id:
+            generation_target(check_session, body.project_id, user_id, body.session_id)
+        check_sources(
+            check_session, project_id=body.project_id, user_id=user_id,
+            session_id=body.session_id, metadata=body.metadata,
+        )
         selected = resolve_selection(
             check_session.get(UserPreference, user_id), body.metadata, session_id=body.session_id
         )
@@ -1882,14 +1903,17 @@ async def stream_request(
         live["state"] = stream_state
         live["pump"] = pump
 
-        _running_streams[run_key] = _RunningStream(
+        running = _RunningStream(
             pump=pump,
             outcome=run_outcome,
             tracker=stream_state.tracker,
             project_id=body.project_id,
+            requested_session_id=body.session_id,
             client_run_token=client_run_token,
             relay=live.get("relay"),
         )
+        _running_streams[run_key] = running
+        stop_watcher = asyncio.create_task(watch_stops(user_id, agent_run_id, client_run_token, running.request_stop))
         # 这一轮登记之前就按前端标识送到的停止：等生成端真正开始后照办（见下方循环）。
         early_stop_keep_ids = _take_pending_stop(user_id, client_run_token)
         if is_draining():
@@ -1900,10 +1924,7 @@ async def stream_request(
                 stream_state.tracker.observe_delivery(event)
                 if early_stop_keep_ids is not None:
                     # 与 /stop 相同的条件：已经出了终态的这一轮不再接受停止。
-                    if not stream_state.tracker.saw_terminal_event:
-                        run_outcome.stop_kind = STOP_KIND_USER_STOPPED
-                        run_outcome.keep_file_ids.update(early_stop_keep_ids)
-                        pump.request_stop()
+                    running.request_stop(early_stop_keep_ids)
                     early_stop_keep_ids = None
                 yield event
             # 正常收尾：先结算，退还真正落库后才告诉前端「不计入」。
@@ -2002,6 +2023,7 @@ async def stream_request(
                     yield quota_refunded_frame(billing_reason)
             raise
         finally:
+            stop_watcher.cancel()
             stream_state.client_detached = bool(live.get("detached_before_terminal"))
             if stream_state.client_detached:
                 stream_state.detached_after_ms = live.get("detached_after_ms")
@@ -2246,17 +2268,14 @@ async def stop_stream(
     """
     found = _find_running_stream(current_user.id, body.agent_run_id, body.client_run_token)
     running = found[1] if found is not None else None
-    stop_accepted = running is not None and not (
-        running.tracker is not None and running.tracker.saw_terminal_event
-    )
-    if stop_accepted and running is not None:
-        # 先记下停止原因再取消：process_stream 补存部分历史时据此落库 stop_reason。
-        running.outcome.stop_kind = STOP_KIND_USER_STOPPED
-        running.outcome.keep_file_ids.update(body.keep_file_ids)
-        running.pump.request_stop()
-    elif running is None and body.client_run_token:
-        # 这一轮可能还没登记（请求刚发出）：记下，登记时照办。已经结束的运行不会再用到它。
-        _remember_pending_stop(current_user.id, body.client_run_token, body.keep_file_ids)
+    if running is not None:
+        stop_accepted = running.request_stop(body.keep_file_ids)
+    else:
+        if not body.agent_run_id and body.client_run_token:
+            _remember_pending_stop(current_user.id, body.client_run_token, body.keep_file_ids)
+        stop_accepted = await forward_stop(
+            current_user.id, body.agent_run_id, body.client_run_token, body.keep_file_ids,
+        )
     log_with_context(
         logger,
         20,  # INFO
@@ -2274,6 +2293,8 @@ async def stop_stream(
 async def run_status(
     agent_run_id: str | None = Query(None, pattern=_AGENT_RUN_ID_PATTERN),
     client_run_token: str | None = Query(None, pattern=_CLIENT_RUN_TOKEN_PATTERN),
+    project_id: str | None = None,
+    session_id: str | None = None,
     current_user: User = Depends(get_current_active_user),
     _rate_limit: int = Depends(
         require_user_rate_limit(
@@ -2286,33 +2307,36 @@ async def run_status(
     """
     这一轮还在不在跑：断线后的前端据此显示「还在后台继续写」，结束后再按历史对账。只读。
 
-    给了 run id / 前端标识就找那一轮，都没给就找这个账号正在跑的任务（刷新后的页面
-    两个都不知道）。本进程里找不到时再看账号的任务名额是否还占着。
+    无标识时列出当前用户运行中的所有任务；可按项目和会话筛选。老客户端读取 run。
     """
     user_id = current_user.id
-    found = _find_running_stream(user_id, agent_run_id, client_run_token)
-    own_runs = [
-        (run_id, running)
-        for (owner_id, run_id), running in _running_streams.items()
-        if owner_id == user_id
-    ]
-    if found is None and not (agent_run_id or client_run_token) and own_runs:
-        found = own_runs[0]
-    if found is not None:
-        run_id, running = found
-        return RunStatusResponse(
-            state="running",
-            run=RunStatusRun(
-                agent_run_id=run_id,
-                project_id=running.project_id,
-                session_id=running.tracker.session_id if running.tracker is not None else None,
-                client_run_token=running.client_run_token,
-                detached=bool(running.relay is not None and running.relay.detached),
-                stop_requested=running.pump.stop_requested,
-                elapsed_ms=int((time.monotonic() - running.started_at) * 1000),
-            ),
-        )
-    if own_runs:
-        # 问的那一轮不在了，这个账号在跑的是另一轮：问的那一轮已经结束。
+    runs = []
+    has_local_run = False
+    for (owner_id, run_id), running in _running_streams.items():
+        if owner_id != user_id:
+            continue
+        has_local_run = True
+        if agent_run_id and run_id != agent_run_id:
+            continue
+        if not agent_run_id and client_run_token and running.client_run_token != client_run_token:
+            continue
+        if project_id and running.project_id != project_id:
+            continue
+        resolved = running.tracker.session_id if running.tracker is not None else None
+        resolved = resolved or running.requested_session_id
+        if session_id and session_id != resolved:
+            continue
+        runs.append(RunStatusRun(
+            agent_run_id=run_id,
+            project_id=running.project_id,
+            session_id=resolved,
+            client_run_token=running.client_run_token,
+            detached=bool(running.relay is not None and running.relay.detached),
+            stop_requested=running.pump.stop_requested,
+            elapsed_ms=int((time.monotonic() - running.started_at) * 1000),
+        ))
+    if runs:
+        return RunStatusResponse(state="running", run=runs[0], runs=runs)
+    if has_local_run or project_id or session_id:
         return RunStatusResponse(state="idle")
     return RunStatusResponse(state="busy" if await account_has_live_run(user_id) else "idle")

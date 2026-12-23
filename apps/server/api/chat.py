@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import and_, delete, desc, exists, literal, or_
 from sqlalchemy.orm import load_only
 from sqlmodel import Session, col, func, select
@@ -70,6 +70,12 @@ class SessionResponse(BaseModel):
     project_id: str
     title: str
     is_active: bool
+    kind: Literal["normal", "branch", "temporary"]
+    parent_session_id: str | None
+    fork_message_id: str | None
+    pinned: bool
+    archived: bool
+    deleted: bool
     message_count: int
     created_at: datetime
     updated_at: datetime
@@ -80,11 +86,26 @@ class SessionListResponse(BaseModel):
     has_more: bool
 
 
-class SessionTitle(BaseModel):
-    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+SessionTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
-class BranchRequest(SessionTitle):
+class SessionUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: SessionTitle | None = None
+    pinned: bool | None = None
+    archived: bool | None = None
+    deleted: bool | None = None
+    kind: Literal["normal"] | None = None
+
+    @model_validator(mode="after")
+    def validate_changes(self):
+        if not self.model_fields_set or any(getattr(self, field) is None for field in self.model_fields_set):
+            raise ValueError("Specify at least one non-null change.")
+        return self
+
+
+class BranchRequest(BaseModel):
+    title: SessionTitle
     mode: Literal["through", "retry"]
     message_id: str = Field(min_length=1, max_length=128)
 
@@ -153,8 +174,16 @@ def _deactivate_and_create_session(
     project_id: str,
     user_id: str,
     title: str,
+    *,
+    temporary: bool = False,
+    parent_session_id: str | None = None,
+    auto_title: bool = False,
 ) -> ChatSession:
     lock_active_chat_session(session, user_id=user_id, project_id=project_id)
+    if parent_session_id is not None:
+        if not temporary:
+            raise APIException(error_code=ErrorCode.VALIDATION_ERROR, status_code=422)
+        owned_conversation(session, project_id, user_id, parent_session_id)
     current_sessions = _list_active_sessions(session, project_id, user_id)
     deactivated_ids = [existing.id for existing in current_sessions]
     if current_sessions:
@@ -176,6 +205,9 @@ def _deactivate_and_create_session(
         user_id=user_id,
         project_id=project_id,
         title=title,
+        kind="temporary" if temporary else "normal",
+        parent_session_id=parent_session_id,
+        auto_title=auto_title,
         is_active=True,
         message_count=0,
     )
@@ -249,6 +281,7 @@ def get_or_create_session(
             user_id=user_id,
             project_id=project_id,
             title=session_title,
+            auto_title=True,
             is_active=True,
             message_count=0,
         )
@@ -266,30 +299,12 @@ def get_or_create_session(
             message_count=chat_session.message_count,
         )
 
-    return SessionResponse(
-        id=chat_session.id,
-        user_id=chat_session.user_id,
-        project_id=chat_session.project_id,
-        title=chat_session.title,
-        is_active=chat_session.is_active,
-        message_count=chat_session.message_count,
-        created_at=chat_session.created_at,
-        updated_at=chat_session.updated_at,
-    )
+    return serialize_chat_session(chat_session)
 
 
 def serialize_chat_session(chat_session: ChatSession) -> SessionResponse:
     """Serialize a ChatSession row into the shared REST response shape."""
-    return SessionResponse(
-        id=chat_session.id,
-        user_id=chat_session.user_id,
-        project_id=chat_session.project_id,
-        title=chat_session.title,
-        is_active=chat_session.is_active,
-        message_count=chat_session.message_count,
-        created_at=chat_session.created_at,
-        updated_at=chat_session.updated_at,
-    )
+    return SessionResponse.model_validate(chat_session, from_attributes=True)
 
 
 def _resolve_session_message_anchor(
@@ -370,6 +385,7 @@ def load_active_session_recent_messages(
         chat_session = session.exec(
             select(ChatSession).where(
                 ChatSession.id == target_session_id,
+                col(ChatSession.deleted).is_(False),
                 ChatSession.project_id == project_id,
                 ChatSession.user_id == user_id,
             )
@@ -609,6 +625,29 @@ def load_active_session_recent_messages(
     return serialize_chat_session(chat_session), serialized, has_more
 
 
+@router.get("/recent", response_model=SessionListResponse)
+def recent_conversations(
+    limit: int = Query(10, ge=1, le=100),
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_active_user),
+):
+    rows = session.exec(
+        select(ChatSession)
+        .join(Project, Project.id == ChatSession.project_id)
+        .where(
+            Project.owner_id == current_user.id, col(Project.is_deleted).is_(False),
+            ChatSession.user_id == current_user.id, col(ChatSession.deleted).is_(False),
+            col(ChatSession.archived).is_(False), ChatSession.message_count > 0,
+        )
+        .order_by(col(ChatSession.updated_at).desc(), col(ChatSession.id).desc())
+        .limit(limit + 1)
+    ).all()
+    return SessionListResponse(
+        sessions=[serialize_chat_session(row) for row in rows[:limit]],
+        has_more=len(rows) > limit,
+    )
+
+
 @router.get("/session/{project_id}/list", response_model=SessionListResponse)
 def list_chat_sessions(
     project_id: str,
@@ -617,13 +656,17 @@ def list_chat_sessions(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_active_user),
     q: Annotated[str | None, Query(max_length=120)] = None,
+    view: Literal["active", "archived", "deleted", "all"] = "active",
 ):
     """List a user's project conversations, with the most recently updated first."""
     verify_project_access_sync(project_id, session, current_user)
     statement = select(ChatSession).where(
         ChatSession.project_id == project_id,
         ChatSession.user_id == current_user.id,
+        col(ChatSession.deleted).is_(view == "deleted"),
     )
+    if view in ("active", "archived"):
+        statement = statement.where(col(ChatSession.archived).is_(view == "archived"))
     needle = (q or "").strip()
     if needle:
         matches = [col(ChatSession.title).icontains(needle, autoescape=True)]
@@ -640,6 +683,7 @@ def list_chat_sessions(
     rows = session.exec(
         statement
         .order_by(
+            col(ChatSession.pinned).desc(),
             col(ChatSession.updated_at).desc(),
             col(ChatSession.created_at).desc(),
             col(ChatSession.id).desc(),
@@ -654,14 +698,31 @@ def list_chat_sessions(
     )
 
 
-@router.patch("/session/{project_id}/history/{session_id}")
-def rename_conversation(
-    project_id: str, session_id: str, body: SessionTitle,
+@router.get("/session/{project_id}/history/{session_id}")
+def get_conversation(
+    project_id: str, session_id: str,
     session: Session = Depends(get_session), current_user: User = Depends(get_current_active_user),
 ) -> SessionResponse:
     verify_project_access_sync(project_id, session, current_user)
-    source = owned_conversation(session, project_id, current_user.id, session_id)
-    source.title = body.title
+    return serialize_chat_session(owned_conversation(session, project_id, current_user.id, session_id))
+
+
+@router.patch("/session/{project_id}/history/{session_id}")
+def update_conversation(
+    project_id: str, session_id: str, body: SessionUpdate,
+    session: Session = Depends(get_session), current_user: User = Depends(get_current_active_user),
+) -> SessionResponse:
+    verify_project_access_sync(project_id, session, current_user)
+    lock_active_chat_session(session, user_id=current_user.id, project_id=project_id)
+    source = owned_conversation(
+        session, project_id, current_user.id, session_id, include_deleted=body.deleted is not None, for_update=True,
+    )
+    if body.title is not None:
+        source.auto_title = False
+    for key, value in body.model_dump(exclude_none=True).items():
+        setattr(source, key, value)
+    if source.archived or source.deleted:
+        source.is_active = False
     source.updated_at = utcnow()
     session.commit()
     return serialize_chat_session(source)
@@ -673,6 +734,7 @@ def fork_conversation(
     session: Session = Depends(get_session), current_user: User = Depends(get_current_active_user),
 ) -> BranchResponse:
     verify_project_access_sync(project_id, session, current_user)
+    lock_active_chat_session(session, user_id=current_user.id, project_id=project_id)
     source = owned_conversation(session, project_id, current_user.id, session_id)
     branch, question, references = branch_conversation(
         session, source, message_id=body.message_id, retry=body.mode == "retry", title=body.title,
@@ -786,7 +848,7 @@ def get_message_thinking(
         )
 
     chat_session = session.get(ChatSession, message.session_id)
-    if chat_session is None:
+    if chat_session is None or chat_session.deleted:
         raise APIException(
             error_code=ErrorCode.CHAT_MESSAGE_NOT_FOUND,
             status_code=404,
@@ -960,10 +1022,12 @@ def clear_session(
 @router.post("/session/{project_id}/new", response_model=SessionResponse)
 def create_new_session(
     project_id: str,
-    title: str | None = None,
+    title: Annotated[str | None, Query(max_length=120)] = None,
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_active_user),
     accept_language: Annotated[str | None, Header(alias="Accept-Language")] = None,
+    temporary: bool = False,
+    parent_session_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
 ):
     """Create a new chat session (deactivates current one)."""
     user_id = current_user.id
@@ -971,7 +1035,7 @@ def create_new_session(
     # Check if project exists and is not deleted before reading user preferences.
     verify_project_access_sync(project_id, session, current_user)
     effective_title = (
-        title
+        title.strip()
         if title is not None and title.strip()
         else new_chat_session_title(resolve_user_language(session, user_id, accept_language))
     )
@@ -987,7 +1051,10 @@ def create_new_session(
 
     # Route is sync `def` (already executed on AnyIO's worker threadpool), so reuse
     # the request's DB session directly instead of opening a second PG connection.
-    new_session = _deactivate_and_create_session(session, project_id, user_id, effective_title)
+    new_session = _deactivate_and_create_session(
+        session, project_id, user_id, effective_title, temporary=temporary, parent_session_id=parent_session_id,
+        auto_title=not (title or "").strip(),
+    )
 
     log_with_context(
         logger,
@@ -999,13 +1066,4 @@ def create_new_session(
         title=effective_title,
     )
 
-    return SessionResponse(
-        id=new_session.id,
-        user_id=new_session.user_id,
-        project_id=new_session.project_id,
-        title=new_session.title,
-        is_active=new_session.is_active,
-        message_count=new_session.message_count,
-        created_at=new_session.created_at,
-        updated_at=new_session.updated_at,
-    )
+    return serialize_chat_session(new_session)

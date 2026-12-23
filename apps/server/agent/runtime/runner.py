@@ -74,6 +74,7 @@ from agent.runtime.usage_metering import (
     handle_post_call_file_state,
     record_turn_usage,
 )
+from agent.tools.registry import get_exposed_tools
 from agent.tools.tool_context import AgentRequestContext
 from config import agent_runtime
 from config.agent_runtime import (
@@ -1004,6 +1005,10 @@ async def run_native_streaming_agent(
                 usage_attribution=attribution,
             )
         )
+        turn_tools = get_exposed_tools(
+            project_read_only=req_ctx.project_read_only,
+            allow_project_memory_write=req_ctx.allow_project_memory_write,
+        )
         tool_executor = ToolExecutor(
             request_context=req_ctx,
             failure_breaker=failure_breaker,
@@ -1063,6 +1068,7 @@ async def run_native_streaming_agent(
             turn_input = ModelTurnInput(
                 system_prompt=system_prompt,
                 items=call_items,
+                tools=turn_tools,
                 temperature=1.0,
                 top_p=0.95,
                 max_output_tokens=AGENT_OPENAI_AGENTS_MAX_OUTPUT_TOKENS,
@@ -1586,7 +1592,7 @@ async def run_native_streaming_agent(
             cache_read_tokens=usage.get("cache_read_tokens", 0),
             continued_previous_run=continuing,
             system_prompt_sha256=short_sha256(system_prompt_sha256(system_prompt)),
-            tools_sha256=short_sha256(tools_schema_sha256()),
+            tools_sha256=short_sha256(tools_schema_sha256(turn_tools)),
         )
         if not max_turns_exhausted:
             completed_items = list(transcript_items) if transcript_items else list(run_input)

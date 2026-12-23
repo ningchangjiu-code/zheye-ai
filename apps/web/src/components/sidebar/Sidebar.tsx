@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Check, LoaderCircle, MessageSquareText, Pencil, RotateCw, Search, X } from "lucide-react";
+import { Check, GitBranch, LoaderCircle, MessageSquareText, MoreHorizontal, Pin, Plus, RotateCw, Search, X } from "lucide-react";
 import { toast } from "../../lib/toast";
 import { useTranslation } from "react-i18next";
 import { useSidebarStore } from "../../stores/sidebarStore";
 import { useProject } from "../../contexts/ProjectContext";
-import { chatApi, type ChatSession } from "../../lib/chatApi";
+import { useAuth } from "../../contexts/AuthContext";
+import { bookKey, changedSession, newThread, showThread, useWorkspaces } from "../../stores/threads";
+import { ThreadActivity } from "../chat/ThreadActivity";
+import { Modal } from "../ui/Modal";
+import { chatApi, updateConversation, type ChatSession } from "../../lib/chatApi";
 import { formatChatSessionTitle } from "../chat/chatHistoryHelpers";
 import { SidebarTabs } from "./SidebarTabs";
 import { ResourceExplorer } from "./ResourceExplorer";
@@ -16,11 +20,8 @@ import { ResourceExplorer } from "./ResourceExplorer";
  * calm navigation surface.
  */
 export const Sidebar: React.FC = () => {
+  const { currentProjectId: projectId } = useProject();
   const activeTab = useSidebarStore((state) => state.activeTab);
-
-  const openCurrentConversation = () => {
-    window.dispatchEvent(new Event("folio:chat"));
-  };
 
   return (
     <div className="flex h-full flex-col bg-[hsl(var(--bg-rail))]">
@@ -28,15 +29,21 @@ export const Sidebar: React.FC = () => {
       <div className="flex-1 overflow-hidden">
         {activeTab === "directory" && <ResourceExplorer view="chapters" />}
         {activeTab === "resources" && <ResourceExplorer view="all" />}
-        {activeTab === "conversations" && <ConversationsPane onOpenConversation={openCurrentConversation} />}
+        {activeTab === "conversations" && <ConversationsPane key={projectId} />}
       </div>
     </div>
   );
 };
 
-const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpenConversation }) => {
+const ConversationsPane: React.FC = () => {
   const { t, i18n } = useTranslation(["editor", "chat", "common"]);
   const { currentProjectId } = useProject();
+  const { user } = useAuth();
+  const book = bookKey(user?.id, currentProjectId);
+  const active = useWorkspaces(all => all[book]?.active?.id);
+  const [view, setView] = useState<"active" | "deleted" | "archived">("active");
+  const [menu, setMenu] = useState<ChatSession>();
+  const [creating, setCreating] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -54,7 +61,9 @@ const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpe
 
   useEffect(() => {
     setEditing(null);
+    setMenu(undefined);
     setSearch("");
+    setView("active");
     const refresh = () => setRefreshVersion((version) => version + 1);
     window.addEventListener("folio:conversations-changed", refresh);
     return () => window.removeEventListener("folio:conversations-changed", refresh);
@@ -67,8 +76,7 @@ const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpe
       const updated = await chatApi.renameConversation(currentProjectId, editing.id, editing.title.trim());
       if (currentProjectId !== currentProjectIdRef.current) return;
       setEditing(null);
-      window.dispatchEvent(new CustomEvent("folio:renamed", { detail: updated }));
-      setRefreshVersion((version) => version + 1);
+      changedSession(book, updated);
     } catch {
       toast.error(english ? "Could not rename conversation" : "对话重命名失败");
     } finally {
@@ -84,16 +92,13 @@ const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpe
     }
 
     const controller = new AbortController();
-    setSessions([]);
     setHasMore(false);
     setLoadingMore(false);
     setLoadMoreFailed(false);
     setLoading(true);
     setFailed(false);
     const request = () => {
-      const response = search.trim()
-        ? chatApi.getChatSessions(currentProjectId, 50, 0, controller.signal, search)
-        : chatApi.getChatSessions(currentProjectId, 50, 0, controller.signal);
+      const response = chatApi.getChatSessions(currentProjectId, 50, 0, controller.signal, search, view);
       void response
       .then((response) => {
         if (controller.signal.aborted) return;
@@ -116,7 +121,7 @@ const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpe
       controller.abort();
       pageRequest.current?.abort();
     };
-  }, [currentProjectId, refreshVersion, search]);
+  }, [currentProjectId, refreshVersion, search, view]);
 
   const loadMoreSessions = async () => {
     if (!currentProjectId || loadingMore || !hasMore) return;
@@ -125,7 +130,7 @@ const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpe
     pageRequest.current = controller;
     setLoadingMore(true);
     try {
-      const response = await chatApi.getChatSessions(projectId, 50, sessions.length, controller.signal, search);
+      const response = await chatApi.getChatSessions(projectId, 50, sessions.length, controller.signal, search, view);
       if (controller.signal.aborted || currentProjectIdRef.current !== projectId) return;
       setSessions((previous) => Array.from(new Map([...previous, ...response.sessions].map(row => [row.id, row])).values()));
       setHasMore(response.has_more);
@@ -149,14 +154,22 @@ const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpe
   }, [i18n.language, i18n.resolvedLanguage]);
 
   const openSession = (session: ChatSession) => {
-    window.dispatchEvent(new CustomEvent("folio:open-session", {
-      detail: {
-        projectId: session.project_id,
-        sessionId: session.id,
-        title: session.title,
-      },
-    }));
-    onOpenConversation();
+    if (session.archived || session.deleted) return setMenu(session);
+    showThread(book, session);
+  };
+
+  const update = async (patch: Parameters<typeof updateConversation>[2]) => {
+    if (!menu || !currentProjectId || saving) return;
+    setSaving(true);
+    try {
+      const next = await updateConversation(currentProjectId, menu.id, patch);
+      changedSession(book, next);
+      setMenu(undefined);
+      if (next.deleted) toast.info("已移入回收站，可随时恢复");
+      if (menu.archived || menu.deleted) setView("active");
+    } catch {
+      toast.error("未能更新对话，请重试");
+    } finally { setSaving(false); }
   };
 
   if (!currentProjectId) {
@@ -165,6 +178,33 @@ const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpe
 
   return (
     <div className="flex h-full flex-col">
+      <ThreadActivity />
+      <div className="fy-thread-filters">
+        <select aria-label="对话范围" value={view} onChange={event => setView(event.target.value as typeof view)}>
+          <option value="active">全部对话</option>
+          <option value="archived">已归档</option>
+          <option value="deleted">回收站</option>
+        </select>
+        <button disabled={creating} onClick={() => {
+          setCreating(true);
+          setView("active");
+          setSearch("");
+          void newThread(book).finally(() => setCreating(false));
+        }}>{creating ? <LoaderCircle className="animate-spin" size={15} /> : <Plus size={15} />}新对话</button>
+      </div>
+      {menu && <Modal open onClose={() => setMenu(undefined)} title={menu.title} size="sm">
+        <fieldset disabled={saving} className="fy-thread-actions">
+          {menu.deleted || menu.archived ?
+            <button onClick={() => void update({ deleted: false, archived: false })}>恢复对话</button> :
+            <>
+              <button onClick={() => { setEditing({ id: menu.id, title: menu.title }); setMenu(undefined); }}>重命名</button>
+              <button onClick={() => void update({ pinned: !menu.pinned })}>{menu.pinned ? "取消置顶" : "置顶"}</button>
+              {menu.kind && menu.kind !== "normal" && <button onClick={() => void update({ kind: "normal" })}>转为独立对话</button>}
+              <button onClick={() => void update({ archived: true })}>归档</button>
+            </>}
+          {!menu.deleted && <button onClick={() => void update({ deleted: true })}>移入回收站</button>}
+        </fieldset>
+      </Modal>}
       <header className="flex h-10 shrink-0 items-center justify-between px-3">
         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-[hsl(var(--bg-tertiary))] px-2 py-1.5 text-[hsl(var(--text-secondary))] focus-within:ring-1">
           <Search size={15} />
@@ -195,7 +235,8 @@ const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpe
           {sessions.map((session) => {
             const displayTitle = formatChatSessionTitle(session.title, t, i18n.resolvedLanguage ?? i18n.language);
             return (
-              <li key={session.id} className="group flex items-center">
+              <li key={session.id} className="fy-thread-row group flex items-center" data-current={active === session.id}
+                  onContextMenu={event => { event.preventDefault(); setMenu(session); }}>
                 {editing?.id === session.id ? (
                   <form className="flex min-h-12 w-full items-center gap-2 px-2" onSubmit={(event) => {
                     event.preventDefault();
@@ -216,16 +257,16 @@ const ConversationsPane: React.FC<{ onOpenConversation: () => void }> = ({ onOpe
                   className="flex min-h-12 min-w-0 flex-1 items-center gap-2 px-2 text-left transition-colors hover:bg-[hsl(var(--bg-tertiary)/0.65)] focus-visible:ring-2 focus-visible:ring-inset"
                   aria-label={`${displayTitle}, ${formatUpdatedAt(session.updated_at)}`}
                 >
-                  <MessageSquareText size={14} className="shrink-0 text-[hsl(var(--text-secondary))]" aria-hidden="true" />
+                  {session.pinned ? <Pin size={14} /> : session.kind === "branch" ? <GitBranch size={14} /> : <MessageSquareText size={14} />}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12px] text-[hsl(var(--text-primary))]">{displayTitle}</span>
-                    <span className="mt-0.5 block truncate text-[10px] text-[hsl(var(--text-secondary))]">{formatUpdatedAt(session.updated_at)}</span>
+                    <span className="block truncate text-[13px] text-[hsl(var(--text-primary))]">{displayTitle}</span>
+                    <span className="mt-0.5 block truncate text-[11px] text-[hsl(var(--text-secondary))]">{session.kind === "temporary" && "临时 · "}{formatUpdatedAt(session.updated_at)}</span>
                   </span>
                 </button>
-                <button type="button" onClick={() => setEditing({ id: session.id, title: displayTitle })}
+                <button type="button" onClick={() => setMenu(session)}
                   className="p-2 text-[hsl(var(--text-secondary))] md:opacity-50 md:group-hover:opacity-100 focus-visible:opacity-100"
-                  title={english ? "Rename conversation" : "重命名对话"} aria-label={english ? "Rename conversation" : "重命名对话"}>
-                  <Pencil size={14} />
+                  title="管理对话" aria-label={`管理对话 ${displayTitle}`}>
+                  <MoreHorizontal size={16} />
                 </button>
                 </>}
               </li>
