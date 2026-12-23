@@ -114,17 +114,21 @@ export const authApi = {
   },
 };
 
-export interface ModelOption {
+export interface ModelCapabilities {
+  supports_tools: boolean;
+  supports_vision: boolean;
+  reasoning_efforts: string[];
+  context_window: number | null;
+}
+
+export interface ModelOption extends ModelCapabilities {
+  available_models?: Record<string, ModelCapabilities>;
   id: string;
   provider: string;
   model: string;
   base_url: string | null;
   api_key_set: boolean;
   api_key_hint: string | null;
-  supports_tools: boolean;
-  supports_vision: boolean;
-  reasoning_efforts: string[];
-  context_window: number | null;
 }
 
 export interface ModelConnectionPreferences {
@@ -140,6 +144,7 @@ export interface ModelConnectionPreferences {
 }
 
 export interface UpdateModelConnectionPreferences {
+  available_models?: string[];
   connection_id?: string;
   supports_tools?: boolean;
   supports_vision?: boolean;

@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { Eye, EyeOff, KeyRound, LoaderCircle, Plus, Save, Trash2 } from "lucide-react";
+import { Check, Eye, EyeOff, KeyRound, LoaderCircle, Plus, Save, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { authApi, type ModelConnectionPreferences } from "../../lib/api";
 import { handleApiError } from "../../lib/errorHandler";
-import { chooseModel, catalogKey } from "../../lib/modelSelection";
+import { chooseModel, catalogKey, selectedOption } from "../../lib/modelSelection";
 import { Button } from "../ui/Button";
 
 type FormState = {
@@ -54,6 +54,7 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
   const [draft, setDraft] = useState<FormState | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [manualModel, setManualModel] = useState(false);
+  const [initialChoice] = useState(() => selectedOption(queryClient));
   const [editing, setEditing] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const query = useQuery({
@@ -62,10 +63,12 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
   });
 
   const profiles = query.data?.profiles ?? [];
-  const connectionId = editing ?? query.data?.active_id ?? (query.data?.profiles ? "new" : undefined);
+  const selected = !editing && profiles.find((item) => item.id === initialChoice?.id);
+  const connectionId = editing ?? (selected ? selected.id : query.data?.active_id) ?? (query.data?.profiles ? "new" : undefined);
   const existing = profiles.find((item) => item.id === connectionId);
   const saved = existing ?? (connectionId ? undefined : query.data);
-  const original = saved ? formFromPreferences(saved) : emptyForm;
+  const focusedModel = selected && initialChoice && selected.available_models?.[initialChoice.model] ? initialChoice : saved;
+  const original = focusedModel ? formFromPreferences(focusedModel) : emptyForm;
   const form = draft ?? original;
   const endpointChanged = saved?.api_key_set && form.baseUrl.trim().replace(/\/+$/, "") !== saved.base_url;
   const needsKey = endpointChanged && !form.clearApiKey && !form.apiKey.trim();
@@ -93,6 +96,7 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
     mutationFn: () => authApi.updateModelConnection({
       provider: form.provider.trim() || provider,
       ...(connectionId ? { connection_id: connectionId } : {}),
+      ...(checkConnection.data?.models.length ? { available_models: checkConnection.data.models } : {}),
       ...(form.tools != null ? { supports_tools: form.tools } : {}),
       ...(form.vision != null ? { supports_vision: form.vision } : {}),
       ...(form.window ? { context_window: Number(form.window) } : {}),
@@ -110,14 +114,22 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
       base_url: form.baseUrl.trim(),
       ...(form.apiKey.trim() ? { api_key: form.apiKey.trim() } : {}),
     }),
-    onSuccess: () => setManualModel(false),
+    onSuccess: () => {
+      setManualModel(false);
+      if (existing && !form.apiKey.trim()) void queryClient.invalidateQueries({ queryKey: catalogKey });
+    },
   });
-  const availableModels = checkConnection.data?.models ?? [];
+  const cachedModels = !endpointChanged && !form.apiKey && !form.clearApiKey
+    ? Object.keys(existing?.available_models ?? {}) : [];
+  const availableModels = checkConnection.data?.models ?? cachedModels;
   const hasModels = availableModels.length > 0;
   const modelId = form.model.trim();
   const unlisted = hasModels && modelId.length > 0 && !availableModels.includes(modelId);
-  const canSave = !needsKey && !!form.baseUrl.trim() && modelId.length > 0 && modelId.length <= 200 && !save.isPending;
-  const dirty = Object.keys(form).some((key) => form[key as keyof FormState] !== original[key as keyof FormState]);
+  const choosingFromList = hasModels && !manualModel;
+  const canSave = !needsKey && !!form.baseUrl.trim() && modelId.length > 0 && modelId.length <= 200
+    && (!choosingFromList || !unlisted) && !save.isPending && !checkConnection.isPending && !remove.isPending;
+  const dirty = (checkConnection.data?.models.length && checkConnection.data.models.join("\n") !== cachedModels.join("\n"))
+    || Object.keys(form).some((key) => form[key as keyof FormState] !== original[key as keyof FormState]);
   const draftState = save.isPending || remove.isPending ? "saving" : dirty ? "dirty" : "clean";
 
   const switchForm = (id?: string) => {
@@ -143,10 +155,16 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
     if (key === "baseUrl" || key === "apiKey" || key === "clearApiKey") checkConnection.reset();
     save.reset();
     setConfirmDelete(false);
+    const capabilities = key === "model" && typeof value === "string" && cachedModels.includes(value)
+      ? existing?.available_models?.[value] : undefined;
     setDraft((current) => ({
       ...(current ?? form),
       [key]: value,
-      ...(key === "model" && value !== form.model ? { tools: undefined, vision: undefined, window: undefined } : {}),
+      ...(key === "model" && value !== form.model ? {
+        tools: capabilities?.supports_tools,
+        vision: capabilities?.supports_vision,
+        window: capabilities?.context_window?.toString(),
+      } : {}),
       ...(key === "apiKey" && value ? { clearApiKey: false } : {}),
     }));
   };
@@ -156,7 +174,7 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
   if (query.error) return <div className="space-y-3 py-4"><p className="text-sm text-[hsl(var(--error-text))]" role="alert">{handleApiError(query.error)}</p><Button variant="secondary" onClick={() => void query.refetch()}>{english ? "Retry" : "重试"}</Button></div>;
 
   return (
-    <section className="max-w-2xl space-y-5" aria-labelledby="model-api-title">
+    <section className="max-w-2xl space-y-4" aria-labelledby="model-api-title">
       <header>
         <h2 id="model-api-title" className="text-base font-medium text-[hsl(var(--text-primary))]">{english ? "Model API" : "模型 API"}</h2>
         <p className="mt-1 text-sm leading-6 text-[hsl(var(--text-secondary))]">
@@ -168,13 +186,18 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
         <div className="flex flex-wrap items-center gap-2">
           <select
             className="input min-w-0 flex-1"
-            aria-label={english ? "Saved models" : "已保存的模型"}
+            aria-label={english ? "Saved connections" : "已保存的连接"}
             value={connectionId}
             disabled={draftState !== "clean"}
             onChange={(event) => switchForm(event.target.value)}
           >
-            {profiles.map((entry) => <option key={entry.id} value={entry.id}>{entry.provider} / {entry.model}</option>)}
-            <option value="new">{english ? "New connection" : "新模型"}</option>
+            {profiles.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.provider} · {entry.api_key_hint || entry.base_url}
+                {profiles.some(other => other.id !== entry.id && other.provider === entry.provider && other.api_key_hint === entry.api_key_hint) && ` / ${entry.model}`}
+              </option>
+            ))}
+            <option value="new">{english ? "New connection" : "新连接"}</option>
           </select>
           <Button type="button" size="sm" variant="secondary" leftIcon={<Plus size={14} />} disabled={draftState !== "clean" || connectionId === "new"} onClick={() => switchForm("new")}>
             {english ? "Add" : "添加"}
@@ -244,28 +267,48 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs font-medium">
-              <label htmlFor="model-api-id" className="text-[hsl(var(--text-secondary))]">{english ? "Model" : "模型名称"}</label>
+              <label id="model-api-label" htmlFor={choosingFromList ? undefined : "model-api-id"} className="text-[hsl(var(--text-secondary))]">
+                {choosingFromList ? (english ? "Default model" : "默认模型") : (english ? "Model" : "模型名称")}
+              </label>
               {hasModels && (
                 <button type="button" className="text-[hsl(var(--text-primary))] hover:underline" onClick={() => setManualModel(!manualModel)}>
                   {manualModel ? (english ? "Choose from list" : "从列表选择") : (english ? "Enter manually" : "手动填写")}
                 </button>
               )}
             </div>
-            {hasModels && !manualModel ? (
-              <select id="model-api-id" required className="input w-full" value={modelId} onChange={(event) => update("model", event.target.value)}>
-                <option value="" disabled>{english ? "Choose a default model" : "选择默认模型"}</option>
-                {unlisted && <option value={modelId}>{modelId} {english ? "(not listed)" : "（未在列表中）"}</option>}
-                {availableModels.map((model) => <option key={model} value={model}>{model}</option>)}
-              </select>
+            {choosingFromList ? (
+              <>
+                {unlisted ? (
+                  <p role="alert" className="break-all text-sm text-[hsl(var(--warning-text))]">
+                    {english
+                      ? `${modelId} is not listed. Choose a model below or enter the ID manually.`
+                      : `“${modelId}”未在列表中。请从下方选择模型，或切换到手动填写。`}
+                  </p>
+                ) : (
+                  <p className="break-all text-sm" role="status">
+                    {modelId || (english ? "Choose a default model below." : "请从下方选择默认模型。")}
+                  </p>
+                )}
+                <div role="group" aria-labelledby="model-api-label" className="max-h-48 overflow-y-auto rounded-lg border border-[hsl(var(--border-color))] p-1">
+                  {availableModels.map((model) => (
+                    <button
+                      type="button"
+                      key={model}
+                      aria-pressed={model === modelId}
+                      className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-[hsl(var(--bg-tertiary))] aria-pressed:bg-[hsl(var(--accent-primary)/0.12)] md:min-h-9"
+                      onClick={() => update("model", model)}
+                    >
+                      <span className="break-all">{model}</span>
+                      {model === modelId && <Check size={16} aria-hidden className="shrink-0" />}
+                    </button>
+                  ))}
+                </div>
+              </>
             ) : (
               <input id="model-api-id" required maxLength={200} value={form.model} onChange={(event) => update("model", event.target.value)} placeholder={english ? "Enter the exact model ID" : "填写模型 ID，或先获取模型列表"} className="input w-full" autoComplete="off" />
             )}
-            {modelId.length > 200 ? (
+            {modelId.length > 200 && (
               <p className="text-xs text-[hsl(var(--error-text))]" role="alert">{english ? "Model IDs must be 200 characters or less." : "模型 ID 最多支持 200 个字符。"}</p>
-            ) : unlisted && (
-              <p className="text-xs text-[hsl(var(--warning-text))]" role="status">
-                {english ? "Check the exact ID or choose a model from the list." : "请核对完整的模型 ID，或从列表中选择模型。"}
-              </p>
             )}
           </div>
           <label className="block text-xs font-medium text-[hsl(var(--text-secondary))]">
@@ -294,7 +337,7 @@ export function ModelApiPanel({ onDraftState }: { onDraftState?: (state: ModelDr
               </label>
             </div>
           </details>
-          <div className="flex flex-wrap items-center gap-3 border-t border-[hsl(var(--border-color))] pt-4">
+          <div className="sticky -bottom-4 z-10 flex flex-wrap items-center gap-2 border-t border-[hsl(var(--border-color))] bg-[hsl(var(--bg-secondary))] py-3">
             {save.error && <p className="text-sm text-[hsl(var(--error-text))]" role="alert">{handleApiError(save.error)}</p>}
             {save.isSuccess && (
               <p className="text-sm text-[hsl(var(--success-text))]" role="status">

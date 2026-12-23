@@ -112,7 +112,6 @@ def get_or_create(session: Session, user_id: str) -> UserPreference:
     return preference
 
 
-
 class Capabilities(BaseModel):
     supports_vision: bool = False
     supports_tools: bool = False
@@ -146,24 +145,33 @@ _KNOWN = {
 }
 
 
-class SavedProfile(BaseModel):
+class CapabilityOverrides(BaseModel):
+    supports_tools: bool | None = None
+    supports_vision: bool | None = None
+    context_window: int | None = None
+
+
+class SavedProfile(CapabilityOverrides):
     id: str
     provider: str
     base_url: str
     model: str
     key_ciphertext: str | None = Field(default=None, repr=False)
     key_hint: str | None = None
-    supports_tools: bool | None = None
-    supports_vision: bool | None = None
-    context_window: int | None = None
+    available_models: list[str] = Field(default_factory=list)
+    overrides: dict[str, CapabilityOverrides] = Field(default_factory=dict)
 
-    def capabilities(self) -> Capabilities:
-        defaults = _KNOWN.get(self.model, Capabilities())
-        overrides = self.model_dump(include={"supports_tools", "supports_vision", "context_window"}, exclude_none=True)
+    def capabilities(self, model: str) -> Capabilities:
+        defaults = _KNOWN.get(model, Capabilities())
+        custom = self if model == self.model else self.overrides.get(model)
+        if custom is None:
+            return defaults
+        overrides = custom.model_dump(include=set(CapabilityOverrides.model_fields), exclude_none=True)
         return defaults.model_copy(update=overrides)
 
 
 class ModelOption(Capabilities):
+    available_models: dict[str, Capabilities] = Field(default_factory=dict)
     id: str
     provider: str
     model: str
@@ -185,7 +193,7 @@ def saved_profiles(preference: UserPreference | None) -> list[SavedProfile]:
         return [SavedProfile(
             id="legacy", provider=preference.model_provider, model=preference.model_name,
             base_url=preference.model_base_url, key_ciphertext=preference.model_api_key_ciphertext,
-            key_hint=preference.model_api_key_hint, supports_tools=True,
+            key_hint=preference.model_api_key_hint,
         )]
     return []
 
@@ -201,7 +209,8 @@ def model_options(preference: UserPreference | None) -> tuple[list[ModelOption],
         ModelOption(
             id=profile.id, provider=profile.provider, model=profile.model, base_url=profile.base_url,
             api_key_set=bool(profile.key_ciphertext), api_key_hint=profile.key_hint,
-            **profile.capabilities().model_dump(),
+            available_models={model: profile.capabilities(model) for model in profile.available_models},
+            **profile.capabilities(profile.model).model_dump(),
         )
         for profile in saved_profiles(preference)
     ]
@@ -243,6 +252,18 @@ def profile_for_edit(profiles: list[SavedProfile], connection_id: str | None) ->
     raise invalid_model("模型配置已变更，请刷新后重新选择。")
 
 
+def refresh_models(session: Session, user_id: str, connection_id: str, models: list[str]) -> None:
+    preference = get_or_create(session, user_id)
+    profiles = saved_profiles(preference)
+    current = profile_for_edit(profiles, connection_id)
+    if current is None:
+        raise invalid_model("该连接已不存在。")
+    current.available_models = models
+    current.overrides = {name: current.overrides[name] for name in models if name in current.overrides}
+    store_profiles(preference, profiles)
+    session.commit()
+
+
 def save_profile(preference: UserPreference, request: Any, base_url: str, provider: str, model: str) -> None:
     profiles = saved_profiles(preference)
     current = profile_for_edit(profiles, request.connection_id)
@@ -259,12 +280,26 @@ def save_profile(preference: UserPreference, request: Any, base_url: str, provid
         key_ciphertext, hint = encrypt_api_key(key), api_key_hint(key)
     elif current and current.base_url != base_url and key_ciphertext:
         raise invalid_model("接口地址已变更，请重新输入 API Key 或清除原密钥。")
+    models = request.available_models
+    if models is None and current and key_ciphertext == current.key_ciphertext and base_url == current.base_url:
+        models = current.available_models
+    if any(not name.strip() or len(name) > 200 for name in models or []):
+        raise invalid_model("无效的模型 ID。")
+    models = list(dict.fromkeys(name.strip() for name in models or []))
+    overrides = {}
+    if current and key_ciphertext == current.key_ciphertext and current.base_url == base_url:
+        overrides = {name: current.overrides[name] for name in models if name in current.overrides and name != model}
+        if current.model in models and current.model != model:
+            previous = current.model_dump(include=set(CapabilityOverrides.model_fields), exclude_none=True)
+            if previous:
+                overrides[current.model] = CapabilityOverrides(**previous)
     # Replacing a configuration invalidates stale picker identities in other tabs.
     updated = SavedProfile(
         id=uuid4().hex, provider=provider, base_url=base_url, model=model,
         key_ciphertext=key_ciphertext, key_hint=hint,
         supports_tools=request.supports_tools, supports_vision=request.supports_vision,
         context_window=request.context_window,
+        available_models=models, overrides=overrides,
     )
     store_profiles(preference, [updated, *(profile for profile in profiles if profile is not current)])
 
@@ -298,11 +333,12 @@ def resolve_selection(
         if connection_id is not None or requested is not None or effort is not None:
             raise invalid_model("请先配置模型。")
         return None
-    if requested is not None and requested != profile.model:
+    model = profile.model if requested is None else requested
+    if model != profile.model and (not connection_id or model not in profile.available_models):
         raise invalid_model("配置与所选模型不匹配，请重新选择。")
     if data.get("model_provider", profile.provider) != profile.provider:
         raise invalid_model("所选服务商与配置不匹配。")
-    caps = profile.capabilities()
+    caps = profile.capabilities(model)
     if effort is not None and effort not in caps.reasoning_efforts:
         raise invalid_model("该模型不支持所选推理强度。")
     try:
@@ -313,7 +349,7 @@ def resolve_selection(
     if not key:
         raise invalid_model("缺少可用的 API Key，请在模型配置中重新填写。")
     return llm_providers.user_model_provider(
-        provider=profile.provider, model=profile.model, api_key=key, base_url=base_url,
+        provider=profile.provider, model=model, api_key=key, base_url=base_url,
         supports_tools=caps.supports_tools, supports_vision=caps.supports_vision,
         context_window=caps.context_window, reasoning_effort=effort, connection_id=profile.id,
     )

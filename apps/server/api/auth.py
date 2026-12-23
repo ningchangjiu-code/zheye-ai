@@ -54,6 +54,7 @@ from services.features.model_preference_service import (
     invalid_model,
     model_options,
     profile_for_edit,
+    refresh_models,
     save_profile,
     saved_profiles,
     store_profiles,
@@ -1008,6 +1009,7 @@ class ModelConnectionResponse(BaseModel):
 
 
 class UpdateModelConnectionRequest(BaseModel):
+    available_models: list[str] | None = Field(default=None, max_length=500)
     connection_id: str | None = Field(default=None, max_length=64)
     supports_tools: bool | None = None
     supports_vision: bool | None = None
@@ -1128,11 +1130,13 @@ async def list_current_model_connection_models(
         ) from exc
 
     api_key = (request.api_key or "").strip()
+    refresh_id = None
     if not api_key:
         preference = session.get(UserPreference, current_user.id)
         profile = profile_for_edit(saved_profiles(preference), request.connection_id)
         if profile and profile.base_url == base_url:
             api_key = decrypt_api_key(profile.key_ciphertext) or ""
+            refresh_id = profile.id
     if not api_key:
         raise APIException(
             error_code=ErrorCode.VALIDATION_ERROR,
@@ -1149,9 +1153,8 @@ async def list_current_model_connection_models(
         models = list(dict.fromkeys(
             model.id.strip()
             for model in response.data
-            if isinstance(getattr(model, "id", None), str) and model.id.strip()
-        ))
-        return ConnectionModelsResponse(models=models[:500])
+            if isinstance(getattr(model, "id", None), str) and 0 < len(model.id.strip()) <= 200
+        ))[:500]
     except APIStatusError as exc:
         if exc.status_code in {404, 405}:
             return ConnectionModelsResponse(models=[])
@@ -1183,6 +1186,9 @@ async def list_current_model_connection_models(
         ) from exc
     finally:
         await client.close()
+    if refresh_id and models:
+        refresh_models(session, current_user.id, refresh_id, models)
+    return ConnectionModelsResponse(models=models)
 
 
 @router.put("/me/preferences", response_model=UserPreferencesResponse)

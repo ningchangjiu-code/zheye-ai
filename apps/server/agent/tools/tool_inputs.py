@@ -250,6 +250,26 @@ class _ToolInputModel(BaseModel):
     _schema_excluded_fields: ClassVar[frozenset[str]] = frozenset()
 
 
+class StoryRecord(BaseModel):
+    """The structured part of a project file used by the timeline and relationship graph."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    kind: Literal["event", "thread", "relationship"]
+    state: Literal["open", "resolved"] = "open"
+    summary: str = ""
+    chapter: str = ""
+    date: str = ""
+    from_name: str = Field(default="", alias="from")
+    to: str = ""
+
+    @model_validator(mode="after")
+    def validate_endpoints(self) -> StoryRecord:
+        if self.kind == "relationship" and (not self.from_name or not self.to or self.from_name == self.to):
+            raise ValueError("人物关系需要提供 from 和 to 两个不同的人名")
+        return self
+
+
 class CreateFileInput(_ToolInputModel):
     """Input model for ``create_file``."""
 
@@ -289,6 +309,14 @@ class CreateFileInput(_ToolInputModel):
     # Internal-only fields (used by write_chapter & tests; hidden from LLM JSON Schema)
     content: str | None = None
     order: Any = None
+
+    @field_validator("metadata")
+    @classmethod
+    def _validate_story_record(cls, metadata: dict[str, Any] | None) -> dict[str, Any] | None:
+        if metadata is None or "story_intelligence" not in metadata:
+            return metadata
+        record = StoryRecord.model_validate(metadata["story_intelligence"])
+        return {**metadata, "story_intelligence": record.model_dump(by_alias=True)}
 
     @model_validator(mode="before")
     @classmethod

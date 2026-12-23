@@ -128,6 +128,50 @@ async def _post(client: AsyncClient, token: str, project: Project, message: str)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("file_type", "record"), [
+    ("character", None),
+    ("lore", None),
+    ("document", None),
+    ("document", {"kind": "thread", "chapter": "第3章"}),
+    ("document", {"kind": "event", "chapter": "第2章", "date": "冬至"}),
+    ("document", {"kind": "relationship", "from": "林岚", "to": "沈舟"}),
+])
+async def test_ai_created_records_reach_workbench_tree(client, db_session, shell_db, scripted, file_type, record):
+    _, token, project = await _login(client, db_session)
+    metadata = {"folio_status": "discussion"}
+    body = "林岚曾在冬至替沈舟守塔。"
+    if record:
+        metadata["story_intelligence"] = {**record, "summary": body}
+    model = ScriptedModel(runs=[[
+        Reply(text="", tools=(("create_file", {
+            "title": "守塔之约", "file_type": file_type, "metadata": metadata,
+        }),)),
+        Reply(text=f"<file>\n{body}\n</file>\n已保存。"),
+    ]])
+    patches = scripted(model)
+    with patches[0], patches[1], patches[2], patches[3]:
+        response = await _post(client, token, project, "在当前作品中单独创建守塔之约。")
+    assert any(name == "done" and data["file_mutated"] for name, data in _parse_sse(response.text))
+    headers = {"Authorization": f"Bearer {token}"}
+    tree = await client.get(f"/api/v1/projects/{project.id}/file-tree", headers=headers)
+    pending = tree.json()["tree"]
+    files = []
+    while pending:
+        node = pending.pop()
+        pending.extend(node.get("children") or [])
+        if node["title"] == "守塔之约":
+            files.append(node)
+    [saved] = files
+    assert saved["file_type"] == file_type
+    assert saved["metadata"]["folio_status"] == "discussion"
+    if record:
+        story = saved["metadata"]["story_intelligence"]
+        assert story.items() >= {**record, "state": "open", "summary": body}.items()
+    result = await client.get(f"/api/v1/files/{saved['id']}", headers=headers)
+    assert body in result.json()["content"]
+
+
+@pytest.mark.asyncio
 async def test_separate_candidate_preserves_canon(client, db_session, shell_db, scripted):
     user, token, project = await _login(client, db_session)
     original = File(

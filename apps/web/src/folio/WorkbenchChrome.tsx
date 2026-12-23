@@ -18,11 +18,13 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../contexts/AuthContext";
+import { useTheme } from "../contexts/ThemeContext";
 import { useProject } from "../contexts/ProjectContext";
 import { useMobileLayout } from "../contexts/MobileLayoutContext";
 import type { FileTreeNode, TreeNodeType } from "../types";
 import { fileApi } from "../lib/api";
 import { StoryIntelligencePanel } from "./StoryIntelligencePanel";
+import { AskToCreate } from "./AskToCreate";
 
 export function WorkbenchDocumentTabs() {
   const { switchToEditor } = useMobileLayout();
@@ -168,12 +170,45 @@ type RightPanelView = "ai" | "preview" | "characters" | "world" | "notes" | "his
 
 const flattenTree = (nodes: FileTreeNode[]): FileTreeNode[] => nodes.flatMap((node) => [node, ...flattenTree(node.children ?? [])]);
 
+const ReaderProse = React.memo(function ReaderProse({ content }: { content: string }) {
+  return (
+    <div className="fy-reader-prose">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({ alt }) => alt || null }}>
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+});
+
 function ReaderPreview() {
+  const { user } = useAuth();
+  const { theme } = useTheme();
   const { currentProjectId, selectedItem, editorRefreshVersion } = useProject();
   const [liveDraft, setLiveDraft] = useState<{ id: string; title: string; content: string } | null>(null);
-  const [width, setWidth] = useState(375);
-  const [fontSize, setFontSize] = useState(17);
-  const [night, setNight] = useState(() => document.documentElement.classList.contains("dark"));
+  const preferenceKey = `folio-reader:${user?.id ?? "guest"}`;
+  const [reading, setReading] = useState(() => {
+    const defaults = { fontSize: 17, margins: "auto", night: null as boolean | null };
+    try {
+      const saved = JSON.parse(localStorage.getItem(preferenceKey) ?? "null");
+      if (Number.isInteger(saved?.fontSize) && saved.fontSize >= 14 && saved.fontSize <= 23) defaults.fontSize = saved.fontSize;
+      if (saved?.margins === "compact" || saved?.margins === "wide") defaults.margins = saved.margins;
+      if (typeof saved?.night === "boolean") defaults.night = saved.night;
+    } catch {
+      // Use the default page settings when local storage is unavailable.
+    }
+    return defaults;
+  });
+  const { fontSize, margins } = reading;
+  const night = reading.night ?? theme === "dark";
+  const updateReading = (changes: Partial<typeof reading>) => {
+    const next = { ...reading, ...changes };
+    setReading(next);
+    try {
+      localStorage.setItem(preferenceKey, JSON.stringify(next));
+    } catch {
+      // Keep the current preview usable when local storage is full.
+    }
+  };
   const fileId = selectedItem?.type === "folder" ? null : selectedItem?.id ?? null;
   const query = useQuery({
     queryKey: ["folio-reader-file", currentProjectId, fileId, editorRefreshVersion],
@@ -196,42 +231,56 @@ function ReaderPreview() {
   }, [fileId]);
 
   const file = query.data;
-  const content = liveDraft?.id === fileId ? liveDraft.content : file?.content ?? "";
-  const title = liveDraft?.id === fileId && liveDraft.title ? liveDraft.title : file?.title ?? selectedItem?.title ?? "";
-  const reading = useMemo(() => ({ width: Math.min(430, Math.max(320, width)), fontSize: Math.min(23, Math.max(14, fontSize)) }), [fontSize, width]);
+  const draft = liveDraft?.id === fileId ? liveDraft : null;
+  const content = React.useDeferredValue(draft?.content ?? file?.content ?? "");
+  const title = draft?.title || file?.title || selectedItem?.title;
+  let preview: React.ReactNode;
+  if (!fileId) {
+    preview = <p className="fy-preview-state"><BookOpen size={28} aria-hidden="true" />打开章节或资料即可预览</p>;
+  } else if (!draft && query.isLoading) {
+    preview = <p className="fy-preview-state" role="status">正在读取正文…</p>;
+  } else if (!draft && query.error) {
+    preview = <p className="fy-preview-state" role="alert">预览读取失败 <button type="button" onClick={() => void query.refetch()}>重试</button></p>;
+  } else {
+    preview = (
+      <article className="fy-reader-page" data-margins={margins} style={{ fontSize }}>
+        <h2>{title}</h2>
+        {content.trim() ? <ReaderProse content={content} /> : <p className="fy-preview-state">正文为空</p>}
+      </article>
+    );
+  }
 
   return (
     <div className="fy-reader-preview" data-reader-night={night}>
       <div className="fy-reader-controls">
-        <label>阅读宽度
-          <select aria-label="阅读预览宽度" value={width} onChange={(event) => setWidth(Number(event.target.value))}>
-            <option value={320}>窄屏</option><option value={375}>标准</option><option value={430}>宽屏</option>
-          </select>
-        </label>
-        <div className="fy-reader-font-control" aria-label="阅读字号">
-          <button type="button" aria-label="减小预览字号" disabled={fontSize <= 14} onClick={() => setFontSize((size) => Math.max(14, size - 1))}>A−</button>
-          <button type="button" aria-label="增大预览字号" disabled={fontSize >= 23} onClick={() => setFontSize((size) => Math.min(23, size + 1))}>A+</button>
+        <select aria-label="阅读预览宽度" value={margins} onChange={(event) => updateReading({ margins: event.target.value })}>
+          <option value="auto">自适应</option>
+          <option value="compact">窄页边距</option>
+          <option value="wide">宽页边距</option>
+        </select>
+        <div className="fy-reader-font-control" role="group" aria-label="阅读字号">
+          <button type="button" aria-label="减小预览字号" disabled={fontSize <= 14} onClick={() => updateReading({ fontSize: fontSize - 1 })}>A−</button>
+          <output>{fontSize}</output>
+          <button type="button" aria-label="增大预览字号" disabled={fontSize >= 23} onClick={() => updateReading({ fontSize: fontSize + 1 })}>A+</button>
         </div>
-        <button className="fy-reader-night" type="button" aria-pressed={night} aria-label={night ? "切换日间阅读" : "切换夜间阅读"} onClick={() => setNight((value) => !value)}>
+        <button className="fy-reader-night" type="button" aria-pressed={night} aria-label={night ? "切换日间阅读" : "切换夜间阅读"} onClick={() => updateReading({ night: !night })}>
           {night ? <Sun size={15} /> : <Moon size={15} />}
         </button>
       </div>
-      <div className="fy-phone-preview-wrap">
-        <article className="fy-phone-preview" style={{ width: `${reading.width}px`, fontSize: `${reading.fontSize}px` }}>
-          <div className="fy-phone-status" aria-hidden="true"><span>9:41</span><span>•••</span></div>
-          {liveDraft?.id !== fileId && query.isLoading ? <p className="fy-preview-state" role="status">正在读取已保存正文…</p> : liveDraft?.id !== fileId && query.error ? <p className="fy-preview-state" role="alert">预览读取失败 <button type="button" onClick={() => void query.refetch()}>重试</button></p> : !fileId ? <p className="fy-preview-state">从左侧打开一份正文以预览</p> : (
-            <>
-              <h2>{title}</h2>
-              <div className="fy-phone-prose"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({alt}) => alt || null }}>{content || "\u3000"}</ReactMarkdown></div>
-            </>
-          )}
-        </article>
+      <div className="fy-reader-scroll" role="region" aria-label="阅读正文" tabIndex={0}>
+        {preview}
       </div>
     </div>
   );
 }
 
-function ProjectReferences({ type }: { type: Exclude<RightPanelView, "ai" | "preview" | "history"> }) {
+const referencePanels = {
+  characters: { title: "人物资料", types: ["character"], prompt: "请在作品中创建人物档案，人物和要求如下：" },
+  world: { title: "故事设定", types: ["lore"], prompt: "请在作品中单独创建一份故事设定，内容如下：" },
+  notes: { title: "创作笔记", types: ["snippet", "material", "document"], prompt: "请把以下想法整理成独立的创作笔记，保留原稿：" },
+};
+
+function ProjectReferences({ type }: { type: keyof typeof referencePanels }) {
   const { currentProjectId, setSelectedItem, fileTreeVersion } = useProject();
   const { switchToEditor } = useMobileLayout();
   const tree = useQuery({
@@ -239,20 +288,20 @@ function ProjectReferences({ type }: { type: Exclude<RightPanelView, "ai" | "pre
     queryFn: () => fileApi.getTree(currentProjectId!).then((response) => response.tree),
     enabled: Boolean(currentProjectId),
   });
-  const copy = {
-    characters: { title: "人物资料", types: ["character"], empty: "作品中还没有人物资料" },
-    world: { title: "故事设定", types: ["lore"], empty: "作品中还没有设定资料" },
-    notes: { title: "创作笔记", types: ["snippet", "material", "document"], empty: "作品中还没有创作笔记" },
-    plot: { title: "剧情与伏笔", types: ["outline"], empty: "作品中还没有剧情资料" },
-  }[type];
-  const entries = useMemo(() => flattenTree(tree.data ?? []).filter((node) => copy.types.includes(node.file_type)), [copy.types, tree.data]);
+  const copy = referencePanels[type];
+  const entries = useMemo(() => flattenTree(tree.data ?? []).filter((node) =>
+    copy.types.includes(node.file_type) && !(type === "notes" && node.metadata?.story_intelligence)
+  ), [copy, type, tree.data]);
 
   return (
     <section className="fy-resource-panel" aria-label={copy.title}>
-      <div className="fy-resource-panel-heading"><span>{copy.title}</span><span>{entries.length}</span></div>
+      <div className="fy-resource-panel-heading">
+        <span>{copy.title} <span>{entries.length}</span></span>
+        <AskToCreate prompt={copy.prompt} />
+      </div>
       {tree.isLoading && <p role="status">正在读取资料…</p>}
       {tree.error && <p role="alert">资料读取失败</p>}
-      {!tree.isLoading && !tree.error && entries.length === 0 && <p className="fy-panel-empty">{copy.empty}</p>}
+      {!tree.isLoading && !tree.error && entries.length === 0 && <p className="fy-panel-empty">作品中还没有{copy.title}</p>}
       {entries.map((entry) => <button key={entry.id} type="button" className="fy-reference-row" onClick={() => {
         setSelectedItem({ id: entry.id, title: entry.title, type: entry.file_type as TreeNodeType });
         switchToEditor();
@@ -315,6 +364,7 @@ export function WorkbenchRightPanel({ right }: { right: React.ReactNode }) {
           if (id === "history" && selectedItem && selectedItem.type !== "folder") openHistory();
         }}>
           <Icon size={17} aria-hidden="true" />
+          {view === id && <span>{label}</span>}
         </button>)}
       </div>
       <div className="fy-right-panel-content">

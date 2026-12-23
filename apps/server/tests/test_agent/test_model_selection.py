@@ -109,9 +109,12 @@ async def test_real_stream_posts_only_to_selected_custom_model(client, db_sessio
     login = await client.post("/api/auth/login", data={"username": user.username, "password": "password123"})
     headers = {"Authorization": "Bearer " + login.json()["access_token"]}
     url = "/api/auth/me/model-connection"
-    first = {"provider": "first", "model": "gpt-5", "base_url": "https://one.example/v1", "api_key": "first-key"}
+    first = {
+        "provider": "first", "model": "GPT", "base_url": "https://one.example/v1", "api_key": "first-key",
+        "available_models": ["gpt-5", "unknown-id"],
+    }
     chosen = (await client.put(url, headers=headers, json=first)).json()["active_id"]
-    second = {**first, "provider": "second", "connection_id": "new", "base_url": "https://two.example/v1",
+    second = {**first, "provider": "second", "available_models": [], "connection_id": "new", "base_url": "https://two.example/v1",
               "model": "custom", "api_key": "another-key"}
     assert (await client.put(url, headers=headers, json=second)).status_code == 200
     metadata = {"model_connection_id": chosen, "model_provider": "first", "model": "gpt-5", "reasoning_effort": "medium"}

@@ -77,17 +77,24 @@ describe("ModelApiPanel", () => {
     await screen.findByText(/获取到 2 个模型/);
 
     const submit = screen.getByRole("button", { name: "保存模型连接" });
-    expect(submit).toBeEnabled();
+    expect(submit).toBeDisabled();
     expect(screen.getByLabelText(/服务商/)).not.toBeRequired();
-    const models = screen.getByRole("combobox", { name: "模型名称" });
-    expect(models).toHaveValue("GPT");
-    fireEvent.change(models, { target: { value: "gpt-two" } });
+    expect(screen.queryByRole("combobox", { name: "模型名称" })).not.toBeInTheDocument();
+    expect(screen.getByText(/GPT.*未在列表中/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "GPT" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "手动填写" }));
+    expect(submit).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "从列表选择" }));
+    fireEvent.click(screen.getByRole("button", { name: "gpt-two" }));
+    expect(screen.getByRole("button", { name: "gpt-two" })).toHaveAttribute("aria-pressed", "true");
+    expect(submit).toBeEnabled();
     fireEvent.click(submit);
     await screen.findByText("模型连接已保存。");
     expect(apiState.update).toHaveBeenCalledWith({
       provider: "gateway.example.com",
       base_url: "https://gateway.example.com",
       model: "gpt-two",
+      available_models: ["gpt-one", "gpt-two"],
       api_key: "sk-new-key",
       clear_api_key: false,
     });
@@ -106,7 +113,7 @@ describe("ModelApiPanel", () => {
       base_url: "https://api.deepseek.com/v1",
       api_key: "sk-new-key",
     }));
-    expect(await screen.findByRole("option", { name: "deepseek-reasoner" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "deepseek-reasoner" })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/服务商/), { target: { value: "other" } });
     fireEvent.click(screen.getByRole("button", { name: "手动填写" }));
     fireEvent.change(screen.getByLabelText("模型名称"), { target: { value: "private-id" } });
@@ -120,9 +127,9 @@ describe("ModelApiPanel", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><ModelApiPanel /></QueryClientProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "测试连接并获取模型" }));
-    await screen.findByRole("option", { name: "deepseek-chat" });
+    await screen.findByRole("button", { name: "deepseek-chat" });
     fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://other.example.com" } });
-    expect(screen.queryByRole("option", { name: "deepseek-chat" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "deepseek-chat" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存模型连接" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "测试连接并获取模型" })).toBeDisabled();
   });

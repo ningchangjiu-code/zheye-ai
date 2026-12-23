@@ -295,6 +295,15 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   );
 
   const { draft, saveDraft, clearDraft } = useDraftPersistence(currentProjectId);
+  useEffect(() => {
+    const addCreationPrompt = (event: Event) => {
+      const prompt = (event as CustomEvent<{ prompt?: string }>).detail?.prompt;
+      if (!prompt || draft.endsWith(prompt)) return;
+      saveDraft(draft ? `${draft}\n${prompt}` : prompt);
+    };
+    window.addEventListener("folio:chat", addCreationPrompt);
+    return () => window.removeEventListener("folio:chat", addCreationPrompt);
+  }, [draft, saveDraft]);
   const draftRef = useRef(draft);
   useEffect(() => {
     draftRef.current = draft;

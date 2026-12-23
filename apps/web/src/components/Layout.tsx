@@ -88,9 +88,9 @@ const SPLIT_PANEL_IDS = {
 
 interface SplitLayoutPreset {
   containerClassName: string;
-  sidebar: { defaultSize: string; minSize: number | string };
+  sidebar: { defaultSize: string; minSize: number | string; maxSize?: number };
   editor: { defaultSize: string; minSize: string };
-  chat: { defaultSize: string; minSize: number };
+  chat: { defaultSize: string; minSize: number; maxSize?: number };
   layout: Record<string, number>;
 }
 
@@ -98,13 +98,13 @@ const SPLIT_LAYOUT_PRESETS: Record<SplitLayoutVariant, SplitLayoutPreset> = {
   desktop: {
     containerClassName:
       "h-dvh overflow-hidden bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] flex flex-col fixed inset-0",
-    sidebar: { defaultSize: "20%", minSize: 180 },
-    editor: { defaultSize: "48%", minSize: "30%" },
-    chat: { defaultSize: "32%", minSize: 300 },
+    sidebar: { defaultSize: "18%", minSize: 220, maxSize: 440 },
+    editor: { defaultSize: "53%", minSize: "38%" },
+    chat: { defaultSize: "29%", minSize: 340, maxSize: 760 },
     layout: {
-      [SPLIT_PANEL_IDS.sidebar]: 20,
-      [SPLIT_PANEL_IDS.editor]: 48,
-      [SPLIT_PANEL_IDS.chat]: 32,
+      [SPLIT_PANEL_IDS.sidebar]: 18,
+      [SPLIT_PANEL_IDS.editor]: 53,
+      [SPLIT_PANEL_IDS.chat]: 29,
     },
   },
   tablet: {
@@ -125,24 +125,41 @@ type ReadingTheme = "paper" | "white" | "dark" | "eye";
 
 const READING_THEMES: ReadingTheme[] = ["paper", "dark", "white", "eye"];
 
-const readPanelLayout = (key: string, fallback: Record<string, number>): Record<string, number> => {
+function panelLayout(key: string, variant: SplitLayoutVariant, width: number): Record<string, number> {
+  const preset = SPLIT_LAYOUT_PRESETS[variant];
+  const { sidebar, editor, chat } = SPLIT_PANEL_IDS;
+  let left = preset.layout[sidebar];
+  let right = preset.layout[chat];
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? "null") as Record<string, unknown> | null;
-    const sidebar = Number(saved?.[SPLIT_PANEL_IDS.sidebar]);
-    const editor = Number(saved?.[SPLIT_PANEL_IDS.editor]);
-    const chat = Number(saved?.[SPLIT_PANEL_IDS.chat]);
-    if ([sidebar, editor, chat].every((size) => Number.isFinite(size) && size >= 5 && size <= 90) && Math.abs(sidebar + editor + chat - 100) < 0.5) {
-      return {
-        [SPLIT_PANEL_IDS.sidebar]: sidebar,
-        [SPLIT_PANEL_IDS.editor]: editor,
-        [SPLIT_PANEL_IDS.chat]: chat,
-      };
+    const savedLeft = Number(saved?.[sidebar]);
+    const savedCenter = Number(saved?.[editor]);
+    const savedRight = Number(saved?.[chat]);
+    const total = savedLeft + savedCenter + savedRight;
+    if ([savedLeft, savedCenter, savedRight].every((size) => size > 0 && size < 100) && Math.abs(total - 100) < 0.5) {
+      if (variant === "tablet") return { [sidebar]: savedLeft, [editor]: savedCenter, [chat]: savedRight };
+      // Manual splits keep their pixel widths on larger screens. Shrink them together on smaller screens.
+      const savedWidth = Number(saved?.width);
+      if (savedWidth > 0 && Number.isFinite(savedWidth)) {
+        const scale = Math.min(1, savedWidth / width);
+        left = savedLeft * scale;
+        right = savedRight * scale;
+        return { [sidebar]: left, [editor]: 100 - left - right, [chat]: right };
+      }
+      // Earlier versions also saved the initial 20/48/32 split as a user preference.
+      if (Math.abs(savedLeft - 20) > 0.1 || Math.abs(savedRight - 32) > 0.1) {
+        left = savedLeft;
+        right = savedRight;
+      }
     }
   } catch {
     // A stale or unavailable preference falls back to this screen's balanced layout.
   }
-  return fallback;
-};
+  if (variant === "tablet") return preset.layout;
+  left = Math.min(left, 304 / width * 100);
+  right = Math.min(right, 480 / width * 100);
+  return { [sidebar]: left, [editor]: 100 - left - right, [chat]: right };
+}
 
 const MOBILE_CONTAINER_CLASS =
   "viewport-shell h-dvh overflow-hidden bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] flex flex-col fixed inset-0";
@@ -190,6 +207,8 @@ const WorkbenchLayoutContent: React.FC<
   const { saveScrollPosition, restoreScrollPosition } = useScrollMemory(currentProjectId || "default");
   const [isMobileKeyboardOpen, setIsMobileKeyboardOpen] = useState(false);
   const groupRef = useRef<GroupImperativeHandle | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const isUserResizing = useRef(false);
   const filesPanelRef = useRef<HTMLDivElement>(null);
   const editorPanelRef = useRef<HTMLDivElement>(null);
   const chatPanelRef = useRef<HTMLDivElement>(null);
@@ -221,21 +240,46 @@ const WorkbenchLayoutContent: React.FC<
   }, [readingTheme, setTheme]);
 
   const preset = SPLIT_LAYOUT_PRESETS[splitVariant];
+  const initialLayout = React.useMemo(() => {
+    if (isMobile || typeof window === "undefined") return undefined;
+    return panelLayout(workspaceLayoutKey, splitVariant, window.innerWidth);
+  }, [isMobile, splitVariant, workspaceLayoutKey]);
   const mobileKeyboardOpen = isMobile && isMobileKeyboardOpen;
 
-  useLayoutEffect(() => {
+  // The editor takes exactly the hidden panel's space, preserving the visible side's width.
+  const syncEditorWidth = useCallback((layout: Record<string, number>) => {
+    const style = mainRef.current?.style;
+    style?.setProperty("--fy-editor-with-files", String(100 - layout[SPLIT_PANEL_IDS.sidebar]));
+    style?.setProperty("--fy-editor-with-chat", String(100 - layout[SPLIT_PANEL_IDS.chat]));
+  }, []);
+
+  useEffect(() => {
     if (isMobile) return;
-    groupRef.current?.setLayout(readPanelLayout(workspaceLayoutKey, preset.layout));
-  }, [isMobile, preset.layout, workspaceLayoutKey]);
+    let lastWidth = 0;
+    const restoreLayout = () => {
+      const width = window.innerWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      isUserResizing.current = false;
+      const applied = groupRef.current?.setLayout(panelLayout(workspaceLayoutKey, splitVariant, width));
+      if (applied) syncEditorWidth(applied);
+    };
+    restoreLayout();
+    window.addEventListener("resize", restoreLayout);
+    return () => window.removeEventListener("resize", restoreLayout);
+  }, [isMobile, splitVariant, workspaceLayoutKey, syncEditorWidth]);
 
   const persistPanelLayout = useCallback((layout: Record<string, number>) => {
-    if (isMobile) return;
+    if (isMobile || !isUserResizing.current) return;
+    isUserResizing.current = false;
     try {
-      localStorage.setItem(workspaceLayoutKey, JSON.stringify(layout));
+      localStorage.setItem(workspaceLayoutKey, JSON.stringify({ ...layout, width: window.innerWidth }));
     } catch {
       // Resizing remains available for this session when browser storage is full.
     }
   }, [isMobile, workspaceLayoutKey]);
+
+  const markUserResize = useCallback(() => { isUserResizing.current = true; }, []);
 
   // Opened from the dashboard with an idea (the first message is about to be sent) or just
   // created there without one (the starter cards are the next step): land on the AI tab
@@ -359,9 +403,11 @@ const WorkbenchLayoutContent: React.FC<
       <Header folio={folio} readingTheme={readingTheme} onCycleTheme={cycleReadingTheme} />
       <WorkbenchDocumentTabs />
 
-      <main className={mainClassName}>
+      <main ref={mainRef} className={mainClassName}>
         <Group
           groupRef={groupRef}
+          defaultLayout={initialLayout}
+          onLayoutChange={syncEditorWidth}
           onLayoutChanged={persistPanelLayout}
           orientation="horizontal"
           disabled={isMobile}
@@ -373,6 +419,7 @@ const WorkbenchLayoutContent: React.FC<
             id={SPLIT_PANEL_IDS.sidebar}
             defaultSize={isMobile ? undefined : preset.sidebar.defaultSize}
             minSize={isMobile ? "0%" : preset.sidebar.minSize}
+            maxSize={isMobile ? undefined : preset.sidebar.maxSize}
           >
             <div
               id={isMobile ? "files-panel" : undefined}
@@ -405,7 +452,7 @@ const WorkbenchLayoutContent: React.FC<
             </div>
           </Panel>
 
-          {!isMobile && <Separator className={SEPARATOR_CLASS+" fy-split-files"} />}
+          {!isMobile && <Separator onPointerDownCapture={markUserResize} onKeyDownCapture={markUserResize} className={SEPARATOR_CLASS+" fy-split-files"} />}
 
           <Panel
             id={SPLIT_PANEL_IDS.editor}
@@ -433,12 +480,13 @@ const WorkbenchLayoutContent: React.FC<
             </div>
           </Panel>
 
-          {!isMobile && <Separator className={SEPARATOR_CLASS+" fy-split-chat"} />}
+          {!isMobile && <Separator onPointerDownCapture={markUserResize} onKeyDownCapture={markUserResize} className={SEPARATOR_CLASS+" fy-split-chat"} />}
 
           <Panel
             id={SPLIT_PANEL_IDS.chat}
             defaultSize={isMobile ? undefined : preset.chat.defaultSize}
             minSize={isMobile ? "0%" : preset.chat.minSize}
+            maxSize={isMobile ? undefined : preset.chat.maxSize}
           >
             {/* data-testid: chat-panel - Chat panel for AI interaction tests */}
             <div

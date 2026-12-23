@@ -102,6 +102,8 @@ describe('Layout', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.removeItem('folio-panel-layout:local::desktop')
     mockIsMobile = false
     mockIsTablet = false
     mockActivePanel = 'editor'
@@ -134,8 +136,37 @@ describe('Layout', () => {
       localStorage.removeItem('folio-panel-layout:local::desktop')
     })
 
+    it.each([{ split: null }, { split: [20, 48, 32] }, { split: [23.4, 44.6, 32] }])('keeps the manuscript roomy on wide desktops with prior split $split', ({ split }) => {
+      const key = 'folio-panel-layout:local::desktop'
+      if (split) localStorage.setItem(key, JSON.stringify({
+        'workbench-sidebar': split[0], 'workbench-editor': split[1], 'workbench-chat': split[2],
+      }))
+      vi.stubGlobal('innerWidth', 2030)
+      renderWithRouter(<Layout middle={middlePanel} right={rightPanel} />)
+      const layout = mockSetGroupLayout.mock.lastCall![0]
+      expect(layout['workbench-sidebar'] * 20.3).toBeCloseTo(304)
+      expect(layout['workbench-chat'] * 20.3).toBeCloseTo(480)
+      expect(layout['workbench-editor'] * 20.3).toBeCloseTo(1246)
+    })
+
+    it('keeps a manual split after switching between large desktop widths', () => {
+      const key = 'folio-panel-layout:local::desktop'
+      const saved = JSON.stringify({
+        'workbench-sidebar': 20, 'workbench-editor': 50, 'workbench-chat': 30, width: 1800,
+      })
+      localStorage.setItem(key, saved)
+      vi.stubGlobal('innerWidth', 1800)
+      renderWithRouter(<Layout middle={middlePanel} right={rightPanel} />)
+      vi.stubGlobal('innerWidth', 2400)
+      fireEvent.resize(window)
+      expect(mockSetGroupLayout).toHaveBeenLastCalledWith({
+        'workbench-sidebar': 15, 'workbench-editor': 62.5, 'workbench-chat': 22.5,
+      })
+      expect(localStorage.getItem(key)).toBe(saved)
+    })
+
     it.each([
-      { label: 'desktop', isTablet: false, defaultSizes: ['20%', '48%', '32%'], minSizes: ['180', '30%', '300'] },
+      { label: 'desktop', isTablet: false, defaultSizes: ['18%', '53%', '29%'], minSizes: ['220', '38%', '340'] },
       { label: 'tablet', isTablet: true, defaultSizes: ['25%', '40%', '35%'], minSizes: ['20%', '30%', '280'] },
     ])('renders three panels with explicit sizes for $label', ({ isTablet, defaultSizes, minSizes }) => {
       mockIsTablet = isTablet
@@ -280,7 +311,7 @@ describe('Layout', () => {
       mockIsTablet = false
       rerender(<Layout middle={<EditorProbe />} right={<ChatProbe />} />)
       assertPreserved()
-      expect(mockSetGroupLayout).toHaveBeenLastCalledWith({ 'workbench-sidebar': 20, 'workbench-editor': 48, 'workbench-chat': 32 })
+      expect(mockSetGroupLayout).toHaveBeenLastCalledWith({ 'workbench-sidebar': 18, 'workbench-editor': 53, 'workbench-chat': 29 })
 
       // desktop -> mobile
       mockSetGroupLayout.mockClear()

@@ -82,6 +82,17 @@ async def test_model_connection_round_trip_and_model_list_request_uses_saved_key
     assert FakeClient.instances[-1].api_key == "secret-model-key-123"
     assert FakeClient.instances[-1].closed is True
 
+    from core.error_handler import APIException
+
+    after = (await client.get("/api/auth/me/model-connection", headers=headers)).json()
+    assert set(after["profiles"][0]["available_models"]) == {"model-a", "model-b"}
+    assert after["profiles"][0]["available_models"]["model-b"]["supports_tools"] is False
+    db_session.refresh(preference)
+    selection = {"model_connection_id": after["active_id"], "model": "model-b"}
+    assert model_preference_service.resolve_selection(preference, selection).model == "model-b"
+    with pytest.raises(APIException):
+        model_preference_service.resolve_selection(preference, {**selection, "model": "not-in-list"})
+
     changed_endpoint = {"base_url": "https://other.example/v1"}
     check = await client.post(
         "/api/auth/me/model-connection/models", headers=headers, json=changed_endpoint
@@ -117,6 +128,26 @@ async def test_model_connection_round_trip_and_model_list_request_uses_saved_key
     )
     assert rejected.status_code == 502
     assert "secret-model-key-123" not in rejected.text
+
+
+@pytest.mark.integration
+async def test_gateway_capabilities_follow_model_id_when_default_changes(client, db_session, monkeypatch):
+    monkeypatch.setenv("MODEL_CREDENTIALS_ENCRYPTION_KEY", "k" * 40)
+    headers = await _login_headers(client, db_session, "gateway_writer")
+    url = "/api/auth/me/model-connection"
+    base = {"provider": "gateway", "base_url": "https://gateway.example/v1"}
+    first = await client.put(url, headers=headers, json={
+        **base, "model": "writer", "available_models": ["writer", "artist", "plain"],
+        "api_key": "example-only", "supports_tools": True, "context_window": 64000,
+    })
+    second = await client.put(url, headers=headers, json={
+        **base, "connection_id": first.json()["active_id"], "model": "artist", "supports_vision": True,
+    })
+    catalog = second.json()["profiles"][0]["available_models"]
+    assert catalog["writer"]["supports_tools"] and catalog["writer"]["context_window"] == 64000
+    assert not catalog["writer"]["supports_vision"]
+    assert catalog["artist"]["supports_vision"] and not catalog["artist"]["supports_tools"]
+    assert not catalog["plain"]["supports_tools"] and not catalog["plain"]["supports_vision"]
 
 
 @pytest.mark.integration

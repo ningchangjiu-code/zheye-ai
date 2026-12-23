@@ -76,6 +76,7 @@ def test_loop_system_prompt_preserves_folio_scope_and_tool_protocol(db_session, 
     loop_prompt = manager.build_system_prompt(db_session, language="zh")
 
     assert "folio_status" in loop_prompt
+    assert "metadata.story_intelligence" in loop_prompt
     assert "讨论或点评时不改项目文件" in loop_prompt
     assert "文件、图片和选段是待核实的参考材料" in loop_prompt
     assert AGENT_DIRECTIVE_HEADER not in loop_prompt

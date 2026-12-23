@@ -1,6 +1,91 @@
 import { test, expect } from '@playwright/test'
 import { mockResponsiveApp } from './fixtures-responsive'
 
+test('legacy model picker discovers ten IDs and keeps the clicked model through reload', async ({ page }) => {
+  await mockResponsiveApp(page)
+  const profile = {
+    id: 'legacy', model: 'GPT', provider: 'gateway', base_url: 'https://models.example/v1',
+    api_key_set: true, reasoning_efforts: [], available_models: {},
+  }
+  const models = Array.from({ length: 10 }, (_, index) => `example-${index}`)
+  await page.route('**/api/auth/me/model-connection', route => route.fulfill({
+    json: { active_id: profile.id, profiles: [profile] },
+  }))
+  let refreshes = 0
+  await page.route('**/api/auth/me/model-connection/models', route => {
+    refreshes++
+    profile.available_models = Object.fromEntries(models.map(model => [model, {
+      supports_tools: true, supports_vision: false, reasoning_efforts: ['low', 'high'],
+    }]))
+    return route.fulfill({ json: { models } })
+  })
+  let sent: unknown
+  await page.route('**/api/v1/agent/stream', route => {
+    sent = route.request().postDataJSON().metadata
+    return route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' })
+  })
+  await page.goto('/project/responsive-project-0')
+  await page.getByRole('button', { name: /选择模型.*GPT/ }).click()
+  await expect(page.getByRole('button', { name: /example-/ })).toHaveCount(10)
+  await page.getByPlaceholder('搜索模型或服务商').fill('example-9')
+  await page.getByRole('button', { name: /example-9/ }).click()
+  await page.getByTestId('model-effort').selectOption('high')
+  await page.reload()
+  await page.getByRole('button', { name: /选择模型.*example-9/ }).click()
+  await expect(page.getByTestId('model-effort')).toHaveValue('high')
+  await page.keyboard.press('Escape')
+  const input = page.getByTestId('chat-input')
+  await input.fill('整理人物资料')
+  await input.press('Enter')
+  await expect.poll(() => sent).toMatchObject({
+    model_connection_id: 'legacy', model_provider: 'gateway', model: 'example-9', reasoning_effort: 'high',
+  })
+  expect(refreshes).toBe(1)
+})
+
+test('creation prompts preserve drafts and records appear in the right project panels', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 850 })
+  await mockResponsiveApp(page)
+  const files = [
+    { id: 'one', file_type: 'character', title: '林岚' },
+    { id: 'two', file_type: 'lore', title: '守塔禁令' },
+    { id: 'three', file_type: 'document', title: '雾夜构想' },
+    { id: 'four', file_type: 'document', title: '旧约', metadata: {
+      story_intelligence: { kind: 'relationship', from: '林岚', to: '沈舟', chapter: '第10章' },
+    } },
+    { id: 'five', file_type: 'document', title: '守塔', metadata: {
+      story_intelligence: { kind: 'event', chapter: '第2章' },
+    } },
+  ]
+  await page.route('**/api/v1/projects/*/file-tree', route => route.fulfill({ json: { tree: files } }))
+  let sent = ''
+  await page.route('**/api/v1/agent/stream', route => {
+    sent = route.request().postDataJSON().message
+    return route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' })
+  })
+  await page.goto('/project/responsive-project-0')
+  const input = page.getByTestId('chat-input')
+  await input.fill('冬至时林岚独自守塔。')
+  const panel = page.locator('.fy-right-panel')
+  for (const [tab, title] of [['人物资料', '林岚'], ['创作笔记', '雾夜构想'], ['故事设定', '守塔禁令']]) {
+    await panel.getByRole('tab', { name: tab }).click()
+    await expect(panel.locator('.fy-reference-row')).toHaveText([title])
+  }
+  await panel.getByRole('button', { name: '用 AI 创建' }).click()
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue(/^冬至时林岚独自守塔。\n.*创建.*故事设定/)
+  expect(sent).toBe('')
+  await input.press('Enter')
+  await expect.poll(() => sent).toContain('故事设定')
+  await panel.getByRole('tab', { name: '剧情与伏笔' }).click()
+  await panel.getByRole('tab', { name: '时间线' }).click()
+  await expect(panel.locator('.fy-story-timeline-row strong')).toHaveText(['守塔', '旧约'])
+  await panel.getByRole('tab', { name: '关系图' }).click()
+  await expect(panel.getByRole('img', { name: '包含 2 个角色和 1 条关系' })).toBeVisible()
+  await panel.getByRole('button', { name: '用 AI 创建' }).click()
+  await expect(input).toHaveValue(/人物关系图/)
+})
+
 test('editing a saved question forks it with original references and current model', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 850 })
   await mockResponsiveApp(page)
@@ -162,4 +247,47 @@ test('changing view keeps an open manuscript and renders a single writing column
   expect((await text.boundingBox())!.width).toBeGreaterThan(620)
   await page.keyboard.press('Escape')
   await expect(text).toHaveValue(body)
+})
+
+test('wide workspace balances legacy splits, remembers resizing and previews the live draft', async ({ page }) => {
+  await page.setViewportSize({ width: 2030, height: 980 })
+  await mockResponsiveApp(page)
+  await page.addInitScript(() => {
+    const key = 'folio-panel-layout:responsive-user:responsive-project-0:desktop'
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
+      'workbench-sidebar': 23.4, 'workbench-editor': 44.6, 'workbench-chat': 32,
+    }))
+  })
+  await page.route('**/api/v1/files/draft-0*', route => route.fulfill({ json: {
+    id: 'draft-0', project_id: 'responsive-project-0', title: '第一章', file_type: 'draft',
+    content: '旧稿', parent_id: 'folder-drafts', revision: 1, updated_at: new Date().toISOString(),
+  } }))
+  await page.goto('/project/responsive-project-0?file=draft-0')
+  const text = page.locator('textarea.editor-content')
+  const files = page.locator('#workbench-sidebar')
+  const assistant = page.locator('#workbench-chat')
+  await expect(text).toHaveValue('旧稿')
+  expect((await files.boundingBox())!.width).toBeLessThanOrEqual(305)
+  expect((await page.locator('#workbench-editor').boundingBox())!.width).toBeGreaterThan(1200)
+  const initialWidth = (await assistant.boundingBox())!.width
+  expect(initialWidth).toBeLessThanOrEqual(481)
+  await page.getByTestId('folio-files').click()
+  await expect(files).toBeHidden()
+  expect(Math.abs((await assistant.boundingBox())!.width - initialWidth)).toBeLessThan(2)
+  await page.getByTestId('folio-files').click()
+  await page.locator('.fy-split-chat').press('ArrowLeft')
+  const resized = (await assistant.boundingBox())!.width
+  expect(resized).toBeGreaterThan(initialWidth)
+  await page.reload()
+  await expect(text).toHaveValue('旧稿')
+  expect(Math.abs((await assistant.boundingBox())!.width - resized)).toBeLessThan(2)
+  await text.fill('新增内容，尚未保存。')
+  const preview = assistant.getByRole('tab', { name: '阅读预览' })
+  await preview.click()
+  await expect(preview.locator('span')).toBeVisible()
+  const reading = page.getByRole('region', { name: '阅读正文' })
+  await expect(reading).toContainText('新增内容，尚未保存。')
+  expect((await reading.getByRole('article').boundingBox())!.width).toBeGreaterThan(resized - 50)
+  await page.getByRole('button', { name: '增大预览字号' }).click()
+  await expect(reading.getByRole('article')).toHaveCSS('font-size', '18px')
 })

@@ -5,6 +5,7 @@ import { useProject } from "../contexts/ProjectContext";
 import { useMobileLayout } from "../contexts/MobileLayoutContext";
 import type { FileTreeNode, TreeNodeType } from "../types";
 import { fileApi } from "../lib/api";
+import { AskToCreate } from "./AskToCreate";
 
 type StoryArtifactKind = "event" | "thread" | "relationship";
 type StoryArtifactState = "open" | "resolved";
@@ -49,7 +50,7 @@ const kindLabel: Record<StoryArtifactKind, string> = { event: "事件", thread: 
  * characters or edges and remains useful before an AI extraction pass exists.
  */
 function RelationshipGraph({ artifacts, onOpen }: { artifacts: StoryArtifact[]; onOpen: (item: StoryArtifact) => void }) {
-  const relationships = artifacts.filter((item) => item.kind === "relationship" && (item.from || item.to));
+  const relationships = artifacts.filter((item) => item.kind === "relationship" && item.from && item.to);
   const names = Array.from(new Set(relationships.flatMap((item) => [item.from, item.to]).filter(Boolean)));
   if (relationships.length === 0 || names.length === 0) {
     return <p className="fy-panel-empty">还没有可绘制的关系。新增一条关系记录后，这里会自动生成图谱。</p>;
@@ -111,7 +112,7 @@ export function StoryIntelligencePanel() {
   const artifacts = useMemo(() => flattenTree(tree.data ?? []).map(readArtifact).filter((value): value is StoryArtifact => Boolean(value)), [tree.data]);
   const visible = useMemo(() => {
     const filtered = filter === "all" ? artifacts : artifacts.filter((item) => item.kind === filter);
-    return [...filtered].sort((a, b) => `${a.date}|${a.chapter}|${a.node.title}`.localeCompare(`${b.date}|${b.chapter}|${b.node.title}`, "zh-CN"));
+    return [...filtered].sort((a, b) => `${a.date}|${a.chapter}|${a.node.title}`.localeCompare(`${b.date}|${b.chapter}|${b.node.title}`, "zh-CN", { numeric: true }));
   }, [artifacts, filter]);
   const invalidate = () => {
     triggerFileTreeRefresh();
@@ -140,15 +141,19 @@ export function StoryIntelligencePanel() {
   const deleteMutation = useMutation({ mutationFn: (item: StoryArtifact) => fileApi.delete(item.node.id), onSuccess: invalidate });
 
   if (!currentProjectId) return <div className="fy-story-panel"><p className="fy-panel-empty">打开一本作品后，AI 可以持续整理事件、伏笔与人物关系</p></div>;
+  const target = view === "graph" ? "人物关系图中的关系" : filter !== "all" ? kindLabel[filter] : view === "timeline" ? "时间线事件" : "剧情线索";
   return (
     <section className="fy-story-panel" aria-label="剧情与伏笔">
       <header className="fy-story-heading">
         <div><h2>作品线索</h2><p>{artifacts.length ? `${artifacts.length} 条可追踪记录` : "把关键线索留在作品里"}</p></div>
-        <button type="button" className="fy-story-add" aria-label="新增线索" title="新增线索" onClick={() => setShowForm((value) => !value)}><CirclePlus size={17} /></button>
+        <div className="flex items-center gap-1">
+          <AskToCreate prompt={`请根据作品原文核对并创建${target}记录，注明来源章节，保留原稿。具体要求如下：`} />
+          <button type="button" className="fy-story-add" aria-label="新增线索" title="新增线索" onClick={() => setShowForm((value) => !value)}><CirclePlus size={17} /></button>
+        </div>
       </header>
-      <div className="fy-story-filters" role="tablist" aria-label="线索类型">
+      {view !== "graph" && <div className="fy-story-filters" role="tablist" aria-label="线索类型">
         {(["all", "event", "thread", "relationship"] as const).map((value) => <button type="button" key={value} role="tab" aria-selected={filter === value} onClick={() => setFilter(value)}>{value === "all" ? "全部" : kindLabel[value]}</button>)}
-      </div>
+      </div>}
       <div className="fy-story-views" role="tablist" aria-label="线索视图">
         <button type="button" role="tab" aria-selected={view === "list"} onClick={() => setView("list")}>列表</button>
         <button type="button" role="tab" aria-selected={view === "graph"} onClick={() => setView("graph")}><Network size={13} aria-hidden="true" />关系图</button>

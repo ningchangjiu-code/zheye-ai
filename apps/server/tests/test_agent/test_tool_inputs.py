@@ -210,6 +210,22 @@ def test_exported_schemas_preserve_required_properties_constraints_and_open_meta
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("record", [
+    {"kind": "unknown"},
+    {"kind": "relationship", "from": "林岚"},
+    {"kind": "relationship", "from": "林岚", "to": " 林岚 "},
+    {"kind": "event", "state": "unknown"},
+])
+def test_invalid_story_record_rejected_before_file_creation(record):
+    parsed, error = validate_tool_input(
+        CreateFileInput,
+        {"title": "守塔之约", "file_type": "document", "metadata": {"story_intelligence": record}},
+        tool_name="create_file",
+    )
+    assert parsed is None and error is not None
+
+
+@pytest.mark.unit
 def test_batch_replace_files_input_file_types_normalization_and_validation():
     from agent.tools.tool_inputs import BatchReplaceFilesInput
 
