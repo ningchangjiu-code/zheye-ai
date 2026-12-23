@@ -561,14 +561,14 @@ class ContextAssembler:
         file_ids: list[str],
     ) -> list[ContextItem]:
         """
-        Get manually attached files (e.g., materials added by user to chat).
+        Get manually attached files or the contents beneath attached folders.
 
         These files are given CRITICAL priority as the user explicitly selected them.
 
         Args:
             session: Database session
             project_id: Project ID
-            file_ids: List of file IDs to include
+            file_ids: List of file or folder IDs to include
 
         Returns:
             List of ContextItem with CRITICAL priority
@@ -576,15 +576,71 @@ class ContextAssembler:
         if not file_ids:
             return []
 
-        # Batch fetch all files to avoid N+1 queries
-        files_map = self._batch_get_files(session, file_ids)
+        from models import File
 
+        # Read only tree columns first. Fetch content only for selected files and
+        # the descendants of explicitly attached folders.
+        tree_rows = session.exec(
+            select(File.id, File.parent_id, File.file_type, File.order).where(
+                File.project_id == project_id,
+                File.is_deleted.is_(False),
+            )
+        ).all()
+        tree_by_id = {row[0]: (row[1], row[2]) for row in tree_rows}
+        children_by_parent: dict[str, list[tuple[int, str, str]]] = {}
+        for child_id, parent_id, file_type, order in tree_rows:
+            if parent_id:
+                children_by_parent.setdefault(parent_id, []).append(
+                    (order if order is not None else 0, child_id, file_type)
+                )
+        for children in children_by_parent.values():
+            children.sort(key=lambda child: (child[0], child[1]))
+
+        requested_roots = list(dict.fromkeys(file_ids))
+        root_files = self._batch_get_files(session, requested_roots)
+        expanded_file_ids: list[str] = []
+        seen_ids: set[str] = set()
+
+        def include_file(file_id: str) -> None:
+            if file_id not in seen_ids:
+                seen_ids.add(file_id)
+                expanded_file_ids.append(file_id)
+
+        for root_id in requested_roots:
+            root = root_files.get(root_id)
+            if root is None or root.is_deleted or root.project_id != project_id:
+                continue
+
+            if root.file_type != "folder":
+                include_file(root_id)
+                continue
+
+            pending = [child_id for _, child_id, _ in reversed(children_by_parent.get(root_id, []))]
+            visited_folders = {root_id}
+            while pending:
+                child_id = pending.pop()
+                child = tree_by_id.get(child_id)
+                if child is None:
+                    continue
+                _, child_type = child
+                if child_type == "folder":
+                    if child_id in visited_folders:
+                        continue
+                    visited_folders.add(child_id)
+                    pending.extend(
+                        descendant_id
+                        for _, descendant_id, _ in reversed(children_by_parent.get(child_id, []))
+                    )
+                else:
+                    include_file(child_id)
+
+        files_map = self._batch_get_files(session, expanded_file_ids)
         items = []
-        for file_id in file_ids:
+        for file_id in expanded_file_ids:
             file = files_map.get(file_id)
             if file and not file.is_deleted and file.project_id == project_id:
                 item = self.file_to_context_item(file, relation="attached")
-                # Override priority to CRITICAL for attached files
+                # Explicitly attached files and folder descendants are CRITICAL.
                 item.priority = ContextPriority.CRITICAL
                 item.metadata["attached"] = True
                 items.append(item)
@@ -830,11 +886,13 @@ class ContextAssembler:
         for quote in text_quotes:
             text = quote.get("text", "")
             file_title = quote.get("fileTitle", "未知文件")
+            file_id = quote.get("fileId")
             if text:
                 item = ContextItem.from_quote(
                     id=str(uuid.uuid4()),
                     text=text,
                     file_title=file_title,
+                    file_id=file_id if isinstance(file_id, str) else None,
                 )
                 items.append(item)
 

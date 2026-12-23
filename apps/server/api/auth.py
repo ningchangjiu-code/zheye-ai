@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordRequestForm
+from openai import APIStatusError, AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_serializer, field_validator
 from sqlalchemy import delete, or_
 from sqlalchemy.exc import IntegrityError
@@ -49,6 +50,7 @@ from services.features import password_reset_service
 from services.features.activation_event_service import activation_event_service
 from services.features.model_preference_service import (
     api_key_hint,
+    decrypt_api_key,
     encrypt_api_key,
     validate_base_url,
 )
@@ -1004,6 +1006,15 @@ class UpdateModelConnectionRequest(BaseModel):
     clear_api_key: bool = False
 
 
+class ListConnectionModelsRequest(BaseModel):
+    base_url: str = Field(min_length=1, max_length=500)
+    api_key: str | None = Field(default=None, max_length=4096)
+
+
+class ConnectionModelsResponse(BaseModel):
+    models: list[str]
+
+
 def _model_connection_response(preference: UserPreference) -> ModelConnectionResponse:
     return ModelConnectionResponse(
         provider=preference.model_provider,
@@ -1056,6 +1067,17 @@ def update_current_model_connection(
             detail="provider and model are required",
         )
     preference = get_model_preference(session, current_user.id)
+    if (
+        preference.model_api_key_ciphertext
+        and preference.model_base_url != base_url
+        and not request.clear_api_key
+        and not request.api_key
+    ):
+        raise APIException(
+            error_code=ErrorCode.VALIDATION_ERROR,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter a new API key or clear the saved key when changing the endpoint.",
+        )
     preference.model_provider = provider
     preference.model_base_url = base_url
     preference.model_name = model
@@ -1084,6 +1106,81 @@ def update_current_model_connection(
     session.commit()
     session.refresh(preference)
     return _model_connection_response(preference)
+
+
+@router.post("/me/model-connection/models", response_model=ConnectionModelsResponse)
+async def list_current_model_connection_models(
+    request: ListConnectionModelsRequest,
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+):
+    """Check an OpenAI-compatible connection and return model IDs when available.
+
+    A one-off API key is used for this request only. Blank input reuses the
+    account's encrypted saved key. The response and error message never contain
+    a credential or upstream response body.
+    """
+    try:
+        base_url = validate_base_url(request.base_url)
+    except ValueError as exc:
+        raise APIException(
+            error_code=ErrorCode.VALIDATION_ERROR,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    api_key = (request.api_key or "").strip()
+    if not api_key:
+        preference = session.get(UserPreference, current_user.id)
+        if preference and preference.model_base_url == base_url:
+            api_key = decrypt_api_key(preference.model_api_key_ciphertext) or ""
+    if not api_key:
+        raise APIException(
+            error_code=ErrorCode.VALIDATION_ERROR,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter an API key or save one before testing this connection.",
+        )
+
+    client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=15.0, max_retries=0)
+    try:
+        response = await client.models.list()
+        models = list(dict.fromkeys(
+            model.id.strip()
+            for model in response.data
+            if isinstance(getattr(model, "id", None), str) and model.id.strip()
+        ))
+        return ConnectionModelsResponse(models=models[:500])
+    except APIStatusError as exc:
+        if exc.status_code in {404, 405}:
+            return ConnectionModelsResponse(models=[])
+        log_with_context(
+            logger,
+            30,
+            "Account model connection check failed",
+            user_id=current_user.id,
+            error_type=type(exc).__name__,
+            upstream_status=exc.status_code,
+        )
+        raise APIException(
+            error_code=ErrorCode.SERVICE_UNAVAILABLE,
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not reach the model service or the credential was rejected.",
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - never forward provider bodies or credentials
+        log_with_context(
+            logger,
+            30,
+            "Account model connection check failed",
+            user_id=current_user.id,
+            error_type=type(exc).__name__,
+        )
+        raise APIException(
+            error_code=ErrorCode.SERVICE_UNAVAILABLE,
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not reach the model service or the credential was rejected.",
+        ) from exc
+    finally:
+        await client.close()
 
 
 @router.put("/me/preferences", response_model=UserPreferencesResponse)

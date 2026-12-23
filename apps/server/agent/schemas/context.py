@@ -213,6 +213,7 @@ class ContextItem(BaseModel):
         id: str,
         text: str,
         file_title: str,
+        file_id: str | None = None,
     ) -> "ContextItem":
         """Create from user-selected text quote."""
         return cls(
@@ -222,7 +223,7 @@ class ContextItem(BaseModel):
             content=text,
             relevance_score=1.0,
             priority=ContextPriority.CRITICAL,
-            metadata={"file_title": file_title, "is_quote": True},
+            metadata={"file_title": file_title, "file_id": file_id, "is_quote": True},
         )
 
 

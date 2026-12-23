@@ -67,10 +67,12 @@
     "openWrittenFile": "Open “{{title}}”",
     "loadEarlierMessages": "Load earlier messages",
     "loadingEarlierMessages": "Loading earlier messages…",
-    "projectContext": "Project context"
+    "projectContext": "Project context",
+    "noConversations": "No conversations yet",
+    "sessionListFailed": "Could not load conversations"
   },
   "input": {
-    "placeholder": "What should we write or revise next…",
+    "placeholder": "Write down what is on your mind…",
     "placeholderWhileProcessing": "Writing… feel free to jot down your next thought",
     "placeholderQuotaExhausted": "Jot down your idea here to send later…",
     "stop": "Stop generating",
@@ -145,7 +147,8 @@
       "inspiration": "Reference",
       "default": "Source"
     },
-    "label": "Attached context"
+    "label": "Attached context",
+    "openSource": "Open source"
   },
   "workflow": {
     "iterationExhausted": "Pausing here for now",
@@ -589,7 +592,17 @@
     "doneHint": "Earlier messages were summarized; the AI now works from that summary and your project files.",
     "summaryLabel": "Summary the AI now works from"
   },
-  "contextInspector": {"title":"Project context for the next turn","description":"The sources available to the next conversation turn.","selected":"{{count}} of {{total}} sources","tokens":"About {{count}} tokens","searchLabel":"Search project context","searchPlaceholder":"Search characters, chapters, or settings","search":"Search","loading":"Loading context…","empty":"No project sources found","loadFailed":"Could not load project context","retry":"Retry"}
+  "contextInspector": {
+    "title": "Project context for the next turn",
+    "description": "The sources available to the next conversation turn.",
+    "selected": "{{count}} of {{total}} sources",
+    "tokens": "About {{count}} tokens",
+    "searchLabel": "Search project context",
+    "searchPlaceholder": "Search characters, chapters, or settings",
+    "search": "Search",
+    "loading": "Loading context…",
+    "empty": "No project sources found",
+    "loadFailed": "Could not load project context",
+    "retry": "Retry"
+  }
 }
-
-

@@ -1,4 +1,4 @@
-"""Cross-process ¥5 free-user budget checked before every real model call.
+"""Durable model-call usage reservations for legacy trial and free-tier deployments.
 
 Reserve an upper bound before sending; reconcile only when usage is known.
 Unknown/cancelled calls retain their reservation. The Beijing day and price band
@@ -6,10 +6,10 @@ are fixed at call start, including for calls that finish across midnight. Live
 usage records use that same timestamp. No process-local or Redis fallback can
 bypass this durable budget.
 
-A free material trial also reserves against the account's lifetime total
-(``usage_quota.material_trial_charged_units``), which nothing ever resets. That
-call is identified by its job, not by the account's plan, so upgrading during a
-trial does not lift it.
+An active material trial also reserves against its account's lifetime total
+(``usage_quota.material_trial_charged_units``). That call is identified by its job,
+not by the account's plan. Self-hosted creative mode skips the internal account
+budget for ordinary calls, while upstream providers may apply their own limits.
 """
 
 from __future__ import annotations
@@ -320,6 +320,11 @@ def reserve_model_call(
             return None
     except ImportError:  # pragma: no cover - only during partial module startup
         pass
+    if trial_limit is None:
+        from services.quota_service import quota_service
+
+        if quota_service._creative_mode_unlimited():
+            return None
     if not user_id:
         if trial_limit is not None:
             raise _error(UNAVAILABLE_CODE, 503)

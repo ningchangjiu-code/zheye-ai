@@ -25,6 +25,9 @@ import { ComposerActionControls } from "./chat/ComposerActionControls";
 import type { SuggestionDisplayState } from "./chat/suggestionHelpers";
 import { useChatSuggestions } from "./chat/useChatSuggestions";
 import { useSlashSkillMenu } from "./chat/useSlashSkillMenu";
+import { FileMentionMenu, filterProjectMentions, type ProjectMention } from "./chat/FileMentionMenu";
+import type { FileTreeNode } from "../types";
+import { fileApi } from "../lib/api";
 
 /** How long the stop button ignores presses after it replaces the send button. */
 export const STOP_ARM_DELAY_MS = 1500;
@@ -32,6 +35,7 @@ const TEXTAREA_MIN_HEIGHT_PX = 64;
 const TEXTAREA_AUTO_MAX_HEIGHT_PX = 120;
 
 interface MessageInputProps {
+  projectId?: string | null;
   /** Focus after an explicit cross-panel action without changing or sending the draft. */
   focusRequest?: number;
   /** Send a new turn. `extraMetadata.entry` is "suggestion" when sending a suggestion unchanged. */
@@ -74,9 +78,39 @@ interface MessageInputProps {
   externalDraft?: string;
   /** Callback when draft content changes (for persistence). */
   onDraftChange?: (draft: string) => void;
+  onOpenFile?: (fileId: string, fileType: string, title: string) => void;
+}
+
+interface MentionQuery {
+  start: number;
+  end: number;
+  query: string;
+}
+
+function flattenProjectTree(tree: FileTreeNode[]): ProjectMention[] {
+  const mentions: ProjectMention[] = [];
+  const pending = tree.slice().reverse().map((node) => ({ node, parentPath: "" }));
+  while (pending.length > 0) {
+    const { node, parentPath } = pending.pop()!;
+    const path = parentPath ? `${parentPath} / ${node.title}` : node.title;
+    mentions.push({ id: node.id, title: node.title, file_type: node.file_type, path: parentPath });
+    for (const child of [...node.children].reverse()) pending.push({ node: child, parentPath: path });
+  }
+  return mentions;
+}
+
+function findMentionQuery(value: string, caret: number): MentionQuery | null {
+  const start = value.lastIndexOf("@", Math.max(0, caret - 1));
+  if (start < 0) return null;
+  const previous = start > 0 ? value[start - 1] : "";
+  if (previous && !/[\s([{，。；：、]/u.test(previous)) return null;
+  const query = value.slice(start + 1, caret);
+  if (/[\s\n@]/u.test(query)) return null;
+  return { start, end: caret, query };
 }
 
 export const MessageInput: React.FC<MessageInputProps> = ({
+  projectId,
   onSend,
   focusRequest = 0,
   disabled = false,
@@ -98,6 +132,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   matchedSkills = [],
   externalDraft,
   onDraftChange,
+  onOpenFile,
 }) => {
   const { t } = useTranslation(["chat", "common"]);
   const inputLengthErrorId = useId();
@@ -161,9 +196,43 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   }, [focusRequest, disabled]);
 
   const isComposingRef = useRef(false);
-  const { attachedMaterials, removeMaterial } = useMaterialAttachment();
+  const { attachedMaterials, addMaterial, removeMaterial, isMaterialAttached, isAtLimit } = useMaterialAttachment();
   const { quotes, removeQuote } = useTextQuote();
   const { selectedSkills, selectSkill, removeSkill, clearSkills } = useSkillTrigger();
+  const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
+  const [mentionItems, setMentionItems] = useState<ProjectMention[]>([]);
+  const [mentionProjectId, setMentionProjectId] = useState<string | null>(null);
+  const [mentionLoading, setMentionLoading] = useState(false);
+  const [mentionLoadFailed, setMentionLoadFailed] = useState(false);
+  const [activeMentionIndex, setActiveMentionIndex] = useState(0);
+  const isMentionOpen = mentionQuery !== null;
+  const mentionItemsForProject = mentionProjectId === projectId ? mentionItems : [];
+  const filteredMentions = filterProjectMentions(mentionItemsForProject, mentionQuery?.query ?? "");
+
+  useEffect(() => {
+    if (!isMentionOpen || !projectId || mentionProjectId === projectId) return;
+
+    let cancelled = false;
+    setMentionLoading(true);
+    setMentionLoadFailed(false);
+    void fileApi.getTree(projectId).then(
+      ({ tree }) => {
+        if (cancelled) return;
+        setMentionItems(flattenProjectTree(tree));
+        setMentionProjectId(projectId);
+      },
+      () => {
+        if (cancelled) return;
+        setMentionLoadFailed(true);
+      },
+    ).finally(() => {
+      if (!cancelled) setMentionLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isMentionOpen, mentionProjectId, projectId]);
 
   // 追加指令发送中：用于禁用按钮/回车，避免重复提交同一条 steering。
   const [steerPending, setSteerPending] = useState(false);
@@ -202,7 +271,33 @@ export const MessageInput: React.FC<MessageInputProps> = ({
     setInput(value);
     adjustHeight();
     skillMenu.syncWithInputValue(value);
+    setMentionQuery(findMentionQuery(value, e.target.selectionStart));
+    setActiveMentionIndex(0);
   };
+
+  const selectMention = useCallback((item: ProjectMention) => {
+    if (!mentionQuery) return;
+    if (!addMaterial(item.id, item.title)) {
+      const message = isMaterialAttached(item.id)
+        ? t("chat:input.referenceAlreadyAdded", { defaultValue: "这份资料已经添加。" })
+        : isAtLimit
+          ? t("chat:input.referenceLimit", { defaultValue: "一次最多引用 5 份资料。" })
+          : t("chat:input.referenceCouldNotAdd", { defaultValue: "这份资料无法添加。" });
+      toast.info(message);
+      setMentionQuery(null);
+      return;
+    }
+
+    const next = `${input.slice(0, mentionQuery.start)}${input.slice(mentionQuery.end)}`;
+    setInput(next);
+    skillMenu.syncWithInputValue(next);
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      const caret = Math.max(0, mentionQuery.start);
+      textareaRef.current?.setSelectionRange(caret, caret);
+    });
+  }, [addMaterial, input, isAtLimit, isMaterialAttached, mentionQuery, setInput, skillMenu.syncWithInputValue, t]);
 
   const acceptSuggestion = (suggestion: string) => {
     if (!input) {
@@ -289,6 +384,30 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       return;
     }
 
+    if (mentionQuery) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionQuery(null);
+        return;
+      }
+      if (e.key === "ArrowDown" && filteredMentions.length > 0) {
+        e.preventDefault();
+        setActiveMentionIndex((index) => (index + 1) % filteredMentions.length);
+        return;
+      }
+      if (e.key === "ArrowUp" && filteredMentions.length > 0) {
+        e.preventDefault();
+        setActiveMentionIndex((index) => (index - 1 + filteredMentions.length) % filteredMentions.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const item = filteredMentions[activeMentionIndex];
+        if (item) selectMention(item);
+        return;
+      }
+    }
+
     if (skillMenu.handleSkillMenuKeyDown(e)) {
       return;
     }
@@ -343,7 +462,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const isFillLayout = layout === "fill";
 
   return (
-    <div className={isFillLayout ? "flex flex-col gap-2.5 h-full min-h-0" : "flex flex-col gap-2.5"}>
+    <div className={`relative ${isFillLayout ? "flex flex-col gap-2.5 h-full min-h-0" : "flex flex-col gap-2.5"}`}>
       <ChatInputAccessories
         attachedMaterials={attachedMaterials}
         quotes={quotes}
@@ -363,6 +482,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
           removeSkill(id);
           textareaRef.current?.focus();
         }}
+        onOpenMaterial={(id, title) => onOpenFile?.(id, "", title)}
         showSuggestionRow={suggestions.showSuggestionRow}
         isSuggestionLoading={suggestions.isSuggestionLoading}
         displaySuggestions={suggestions.displaySuggestions}
@@ -382,6 +502,17 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         onPickSkill={skillMenu.pickSkillFromMenu}
         onRetrySkills={() => void skillMenu.loadSkills()}
       />
+
+      {mentionQuery && projectId && (
+        <FileMentionMenu
+          items={mentionItemsForProject}
+          query={mentionQuery.query}
+          activeIndex={activeMentionIndex}
+          loading={mentionLoading}
+          error={mentionLoadFailed}
+          onSelect={selectMention}
+        />
+      )}
 
       {inputTooLong ? (
         <div

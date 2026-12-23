@@ -70,6 +70,11 @@ class SessionResponse(BaseModel):
     updated_at: datetime
 
 
+class SessionListResponse(BaseModel):
+    sessions: list[SessionResponse]
+    has_more: bool
+
+
 class MessageFeedbackRequest(BaseModel):
     """Request model for message feedback."""
 
@@ -319,12 +324,13 @@ def load_active_session_recent_messages(
     project_id: str,
     user_id: str,
     limit: int,
+    target_session_id: str | None = None,
     message_id: str | None = None,
     before_id: str | None = None,
     after_id: str | None = None,
     include_thinking: bool = True,
 ) -> tuple[SessionResponse | None, list[MessageResponse], bool]:
-    """Read active session metadata and slimmed messages across hot + cold tables.
+    """Read one owned session and slimmed messages across hot + cold tables.
 
     Supports:
     - Default (no cursor): latest ``limit`` messages in chronological order.
@@ -336,8 +342,17 @@ def load_active_session_recent_messages(
     - Missing ``before_id`` / ``after_id`` anchor gracefully falls back to latest ``limit``.
     - ``include_thinking=False``: projects ``thinking_content`` blocks to lightweight stubs.
     """
-    active_sessions = _list_active_sessions(session, project_id, user_id)
-    chat_session = active_sessions[0] if active_sessions else None
+    if target_session_id:
+        chat_session = session.exec(
+            select(ChatSession).where(
+                ChatSession.id == target_session_id,
+                ChatSession.project_id == project_id,
+                ChatSession.user_id == user_id,
+            )
+        ).first()
+    else:
+        active_sessions = _list_active_sessions(session, project_id, user_id)
+        chat_session = active_sessions[0] if active_sessions else None
 
     if not chat_session:
         return None, [], False
@@ -458,7 +473,7 @@ def load_active_session_recent_messages(
                         has_more = len(merged_asc) > limit
                         messages = merged_asc[:limit]
     else:
-        # Keep completion hydration / latest / before_id scoped to the active session.
+        # Keep completion hydration / latest / before_id scoped to the selected session.
         stmt = (
             select(ChatMessage)
             .options(hot_load_cols)
@@ -572,6 +587,37 @@ def load_active_session_recent_messages(
     return serialize_chat_session(chat_session), serialized, has_more
 
 
+@router.get("/session/{project_id}/list", response_model=SessionListResponse)
+def list_chat_sessions(
+    project_id: str,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_active_user),
+):
+    """List a user's project conversations, with the most recently updated first."""
+    verify_project_access_sync(project_id, session, current_user)
+    rows = session.exec(
+        select(ChatSession)
+        .where(
+            ChatSession.project_id == project_id,
+            ChatSession.user_id == current_user.id,
+        )
+        .order_by(
+            col(ChatSession.updated_at).desc(),
+            col(ChatSession.created_at).desc(),
+            col(ChatSession.id).desc(),
+        )
+        .offset(offset)
+        .limit(limit + 1)
+    ).all()
+    has_more = len(rows) > limit
+    return SessionListResponse(
+        sessions=[serialize_chat_session(row) for row in rows[:limit]],
+        has_more=has_more,
+    )
+
+
 @router.get("/session/{project_id}/recent", response_model=list[MessageResponse])
 def get_recent_messages(
     project_id: str,
@@ -603,6 +649,38 @@ def get_recent_messages(
         after_id=after_id,
         include_thinking=include_thinking,
     )
+    response.headers["X-Has-More"] = "true" if has_more else "false"
+    return serialized
+
+
+@router.get("/session/{project_id}/history/{session_id}/recent", response_model=list[MessageResponse])
+def get_session_history_messages(
+    project_id: str,
+    session_id: str,
+    response: Response,
+    limit: int = Query(50, ge=1, le=100),
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_active_user),
+    message_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    before_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    after_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    include_thinking: bool = False,
+):
+    """Read a selected owned conversation, including cold archived messages."""
+    verify_project_access_sync(project_id, session, current_user)
+    chat_session, serialized, has_more = load_active_session_recent_messages(
+        session,
+        project_id=project_id,
+        user_id=current_user.id,
+        limit=limit,
+        target_session_id=session_id,
+        message_id=message_id,
+        before_id=before_id,
+        after_id=after_id,
+        include_thinking=include_thinking,
+    )
+    if chat_session is None:
+        raise APIException(error_code=ErrorCode.CHAT_SESSION_NOT_FOUND, status_code=404)
     response.headers["X-Has-More"] = "true" if has_more else "false"
     return serialized
 

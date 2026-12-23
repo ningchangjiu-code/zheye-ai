@@ -13,6 +13,7 @@ interface ChatAttachmentChipsProps {
   isFillLayout: boolean;
   isMobile: boolean;
   onRemoveMaterial: (id: string) => void;
+  onOpenMaterial: (id: string, title: string) => void;
   onRemoveQuote: (id: string) => void;
   onRemoveSkill: (id: string) => void;
 }
@@ -25,6 +26,7 @@ export const ChatAttachmentChips: React.FC<ChatAttachmentChipsProps> = ({
   isFillLayout,
   isMobile,
   onRemoveMaterial,
+  onOpenMaterial,
   onRemoveQuote,
   onRemoveSkill,
 }) => {
@@ -40,15 +42,22 @@ export const ChatAttachmentChips: React.FC<ChatAttachmentChipsProps> = ({
     <>
       {/* Attached materials display */}
       {attachedMaterials.length > 0 && (
-        <div className={compactAccessoryRowClass}>
-          <span className={accessoryLabelClass}>{t("chat:input.attachedMaterials")}</span>
+        <div className={`${compactAccessoryRowClass} pb-0.5`}>
           {attachedMaterials.map((material) => (
             <span
               key={material.id}
-              className={`inline-flex min-w-0 items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[hsl(var(--accent-primary)/0.25)] bg-[hsl(var(--accent-primary)/0.1)] text-[hsl(var(--accent-primary))] text-xs font-medium ${isFillLayout ? "shrink-0" : ""}`}
+              className={`inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-primary)/0.32)] px-2 py-1 text-xs text-[hsl(var(--text-secondary))] ${isFillLayout ? "shrink-0" : ""}`}
             >
-              <FileText size={12} className="shrink-0" />
-              <span className="max-w-[110px] truncate">{material.title}</span>
+              <FileText size={12} className="shrink-0 opacity-75" />
+              <button
+                type="button"
+                onClick={() => onOpenMaterial(material.id, material.title)}
+                className="max-w-[130px] min-w-0 truncate text-left text-inherit underline decoration-transparent underline-offset-2 transition-colors hover:decoration-current focus-visible:outline-none focus-visible:underline"
+                title={t("chat:input.openMaterial", { title: material.title, defaultValue: `打开《${material.title}》` })}
+                aria-label={t("chat:input.openMaterial", { title: material.title, defaultValue: `打开《${material.title}》` })}
+              >
+                {material.title}
+              </button>
               <button
                 type="button"
                 onClick={() => onRemoveMaterial(material.id)}
@@ -70,7 +79,7 @@ export const ChatAttachmentChips: React.FC<ChatAttachmentChipsProps> = ({
           {quotes.map((quote) => (
             <span
               key={quote.id}
-              className={`inline-flex min-w-0 items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[hsl(var(--warning)/0.3)] bg-[hsl(var(--warning)/0.1)] text-[hsl(var(--warning-text))] text-xs font-medium ${isFillLayout ? "shrink-0" : ""}`}
+                className={`inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-primary)/0.32)] px-2 py-1 text-xs text-[hsl(var(--text-secondary))] ${isFillLayout ? "shrink-0" : ""}`}
               title={quote.text}
             >
               <Quote size={12} className="shrink-0" />

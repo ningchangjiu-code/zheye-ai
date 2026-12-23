@@ -20,6 +20,7 @@ import type { Message } from "../MessageList";
 import {
   createNewSession,
   getRecentMessages,
+  getSessionRecentMessages,
   submitMessageFeedback,
   type ChatMessage,
   type MessageFeedbackVote,
@@ -160,7 +161,11 @@ export function useChatHistory({
   );
 
   const loadChatHistory = useCallback(
-    async (projectId: string, recoverSession = false): Promise<Message[] | null> => {
+    async (
+      projectId: string,
+      recoverSession = false,
+      targetSession?: { id: string; title: string },
+    ): Promise<Message[] | null> => {
       sessionRecoveryBlockedRef.current = projectId;
       setSessionRecoveryError(null);
       const requestId = ++historyRequestSeqRef.current;
@@ -172,7 +177,7 @@ export function useChatHistory({
         let hydratedSessionTitle: string | null = null;
         let loadedLimit = 50;
 
-        if (!recoverSession) {
+        if (!recoverSession && !targetSession) {
           const pendingBootstrap = peekBootstrappedChat(queryClient, userId, projectId);
           if (pendingBootstrap) {
             const bootstrapped = await pendingBootstrap.promise;
@@ -191,7 +196,9 @@ export function useChatHistory({
         }
 
         if (historyMessages === null) {
-          historyMessages = await getRecentMessages(projectId, 50);
+          historyMessages = targetSession
+            ? await getSessionRecentMessages(projectId, targetSession.id, 50)
+            : await getRecentMessages(projectId, 50);
           hasMore = historyMessages.length >= 50;
           loadedLimit = 50;
         }
@@ -215,8 +222,8 @@ export function useChatHistory({
           setCurrentSessionTitle(null);
         } else {
           currentAgentSessionIdRef.current =
-            hydratedSessionId ?? historyMessages.at(-1)?.session_id ?? null;
-          setCurrentSessionTitle(hydratedSessionTitle);
+            targetSession?.id ?? hydratedSessionId ?? historyMessages.at(-1)?.session_id ?? null;
+          setCurrentSessionTitle(targetSession?.title ?? hydratedSessionTitle);
         }
         return loadedMessages;
       } catch (err) {
@@ -249,6 +256,7 @@ export function useChatHistory({
       setSuggestionDisplayState,
       t,
       userId,
+      getSessionRecentMessages,
     ],
   );
 
@@ -295,9 +303,10 @@ export function useChatHistory({
 
       setIsLoadingMoreHistory(true);
       try {
+        const sessionId = currentAgentSessionIdRef.current ?? undefined;
         const olderMessages = useCursor
-          ? await getRecentMessages(projectId, fetchLimit, { beforeId: oldestBackendId! })
-          : await getRecentMessages(projectId, fetchLimit);
+          ? await getRecentMessages(projectId, fetchLimit, { beforeId: oldestBackendId!, sessionId })
+          : await getRecentMessages(projectId, fetchLimit, { sessionId });
         if (
           currentProjectIdRef.current !== projectId ||
           requestId !== historyRequestSeqRef.current ||
@@ -511,9 +520,10 @@ export function useChatHistory({
         // Strictly read-only GET reconcile — never retry a generation POST.
         // Prefer `after_id` cursor when a prior backend message ID exists so reconnect
         // checks only transfer newly persisted rows instead of re-fetching 50 historical rows.
+        const sessionId = expectedSessionId ?? undefined;
         const recentMessages = afterBackendId
-          ? await getRecentMessages(projectId, 50, { afterId: afterBackendId })
-          : await getRecentMessages(projectId, 50);
+          ? await getRecentMessages(projectId, 50, { afterId: afterBackendId, sessionId })
+          : await getRecentMessages(projectId, 50, { sessionId });
         if (!canApply()) return false;
 
         const hasNewPersistedAssistant = recentMessages.some((msg) => {

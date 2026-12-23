@@ -189,7 +189,7 @@ export function OrderedMessageItems({
           // 5. context - 引用来源，次要
           return (
             <div key={item.id} className={isMobile ? 'mb-2' : 'mb-2.5'}>
-              <ContextItemsView items={item.items} />
+              <ContextItemsView items={item.items} onOpenFile={onOpenFile} />
             </div>
           );
         } else if (item.type === 'agent_selected' && agentLabel(item.agentType, item.agentName)) {

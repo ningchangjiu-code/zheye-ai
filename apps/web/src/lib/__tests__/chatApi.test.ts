@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   getRecentMessages,
+  getChatSessions,
+  getSessionRecentMessages,
   createNewSession,
   submitMessageFeedback,
   type ChatSession,
@@ -100,6 +102,17 @@ describe('chatApi', () => {
       await getRecentMessages('project-1', 50, { afterId: 'msg-latest', includeThinking: true })
       expect(mockApiGet).toHaveBeenLastCalledWith(
         '/api/v1/chat/session/project-1/recent?limit=50&include_thinking=true&after_id=msg-latest',
+        undefined,
+      )
+    })
+
+    it('loads paginated history from a selected session', async () => {
+      mockApiGet.mockResolvedValue([])
+
+      await getSessionRecentMessages('project-1', 'session/a', 25, { beforeId: 'message-1' })
+
+      expect(mockApiGet).toHaveBeenCalledWith(
+        '/api/v1/chat/session/project-1/history/session%2Fa/recent?limit=25&include_thinking=false&before_id=message-1',
         undefined,
       )
     })
@@ -209,6 +222,19 @@ describe('chatApi', () => {
 
       expect(mockApiPost).toHaveBeenCalledWith(
         '/api/v1/chat/session/project-1/new?title=Custom+Title',
+      )
+    })
+  })
+
+  describe('getChatSessions', () => {
+    it('loads conversation summaries with pagination', async () => {
+      const response = { sessions: [], has_more: true }
+      mockApiGet.mockResolvedValue(response)
+
+      await expect(getChatSessions('project-1', 30, 60)).resolves.toEqual(response)
+      expect(mockApiGet).toHaveBeenCalledWith(
+        '/api/v1/chat/session/project-1/list?limit=30&offset=60',
+        undefined,
       )
     })
   })

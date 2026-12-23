@@ -260,7 +260,13 @@
     "files": "项目文件",
     "skills": "技能",
     "materials": "参考小说",
-    "menu": "菜单"
+    "menu": "菜单",
+    "workbench": "工作区",
+    "directory": "目录",
+    "resources": "资料",
+    "conversations": "对话",
+    "openConversation": "打开对话",
+    "loadMore": "加载更多"
   },
   "projectSwitcher": {
     "searchPlaceholder": "搜索项目",

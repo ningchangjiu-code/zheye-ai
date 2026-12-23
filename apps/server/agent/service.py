@@ -1155,17 +1155,23 @@ class AgentService:
                 api_key = decrypt_api_key(
                     preference.model_api_key_ciphertext if preference else None
                 )
+                requested_model = metadata.get("model") if isinstance(metadata, dict) else None
+                model_name = preference.model_name if preference else None
+                if isinstance(requested_model, str):
+                    requested_model = requested_model.strip()
+                    if 0 < len(requested_model) <= 200:
+                        model_name = requested_model
                 if (
                     preference
                     and api_key
                     and preference.model_provider
-                    and preference.model_name
+                    and model_name
                     and preference.model_base_url
                 ):
                     token = llm_providers.set_request_provider(
                         llm_providers.user_model_provider(
                             provider=preference.model_provider,
-                            model=preference.model_name,
+                            model=model_name,
                             base_url=preference.model_base_url,
                             api_key=api_key,
                         )

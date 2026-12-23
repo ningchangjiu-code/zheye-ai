@@ -67,7 +67,9 @@
     "openWrittenFile": "Abrir “{{title}}”",
     "loadEarlierMessages": "Cargar mensajes anteriores",
     "loadingEarlierMessages": "Cargando mensajes anteriores…",
-    "projectContext": "Contexto del proyecto"
+    "projectContext": "Contexto del proyecto",
+    "noConversations": "Aún no hay conversaciones",
+    "sessionListFailed": "No se pudieron cargar las conversaciones"
   },
   "input": {
     "placeholder": "¿Qué escribimos o revisamos ahora?",
@@ -589,7 +591,17 @@
     "doneHint": "Los mensajes anteriores se resumieron; ahora la IA trabaja a partir de ese resumen y los archivos de tu proyecto.",
     "summaryLabel": "Resumen desde el que trabaja la IA ahora"
   },
-  "contextInspector": {"title":"Contexto del proyecto para el siguiente turno","description":"Fuentes disponibles para el siguiente turno de conversación.","selected":"{{count}} de {{total}} fuentes","tokens":"Aproximadamente {{count}} tokens","searchLabel":"Buscar contexto del proyecto","searchPlaceholder":"Buscar personajes, capítulos o ajustes","search":"Buscar","loading":"Cargando contexto…","empty":"No se encontraron fuentes del proyecto","loadFailed":"No se pudo cargar el contexto del proyecto","retry":"Reintentar"}
+  "contextInspector": {
+    "title": "Contexto del proyecto para el siguiente turno",
+    "description": "Fuentes disponibles para el siguiente turno de conversación.",
+    "selected": "{{count}} de {{total}} fuentes",
+    "tokens": "Aproximadamente {{count}} tokens",
+    "searchLabel": "Buscar contexto del proyecto",
+    "searchPlaceholder": "Buscar personajes, capítulos o ajustes",
+    "search": "Buscar",
+    "loading": "Cargando contexto…",
+    "empty": "No se encontraron fuentes del proyecto",
+    "loadFailed": "No se pudo cargar el contexto del proyecto",
+    "retry": "Reintentar"
+  }
 }
-
-

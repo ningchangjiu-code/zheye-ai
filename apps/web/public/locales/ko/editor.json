@@ -260,7 +260,13 @@
     "files": "파일",
     "skills": "스킬",
     "materials": "자료",
-    "menu": "메뉴"
+    "menu": "메뉴",
+    "workbench": "작업 공간",
+    "directory": "목차",
+    "resources": "자료",
+    "conversations": "대화",
+    "openConversation": "대화 열기",
+    "loadMore": "더 불러오기"
   },
   "projectSwitcher": {
     "searchPlaceholder": "프로젝트 검색",

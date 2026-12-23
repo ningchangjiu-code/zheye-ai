@@ -265,7 +265,13 @@
     "files": "Files",
     "skills": "Skills",
     "materials": "References",
-    "menu": "Menu"
+    "menu": "Menu",
+    "workbench": "Workspace",
+    "directory": "Directory",
+    "resources": "Resources",
+    "conversations": "Conversations",
+    "openConversation": "Open conversation",
+    "loadMore": "Load more"
   },
   "projectSwitcher": {
     "searchPlaceholder": "Search projects",

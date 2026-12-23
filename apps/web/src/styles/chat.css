@@ -4,7 +4,7 @@
 
 .markdown-content {
     white-space: normal;
-    line-height: 1.68;
+    line-height: 1.76;
     word-break: break-word;
     color: hsl(var(--text-primary));
 }
@@ -225,6 +225,8 @@
         background: transparent;
         color: hsl(var(--text-primary));
         box-shadow: none;
+        font-size: 0.9375rem;
+        line-height: 1.76;
     }
 
     /* Timestamp styling (full AA contrast over both --bg-rail light and dark) */

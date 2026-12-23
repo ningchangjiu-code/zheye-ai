@@ -26,7 +26,7 @@ export const DEFAULT_EDITOR_PREFERENCES: EditorPreferences = {
   paragraphSpacing: 0.8,
   firstLineIndent: 2,
   contentWidth: 760,
-  horizontalMargin: 72,
+  horizontalMargin: 64,
   verticalMargin: 56,
   titleAlignment: "center",
 };

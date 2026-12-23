@@ -18,6 +18,10 @@ export const authApi = {
     return api.put<ModelConnectionPreferences>("/api/auth/me/model-connection", data);
   },
 
+  listConnectionModels: async (data: ListConnectionModelsRequest) => {
+    return api.post<ConnectionModelsResponse>("/api/auth/me/model-connection/models", data);
+  },
+
   correctRegistrationEmail: async (data: {
     email: string;
     password: string;
@@ -121,4 +125,13 @@ export interface UpdateModelConnectionPreferences {
   model: string;
   api_key?: string | null;
   clear_api_key?: boolean;
+}
+
+export interface ListConnectionModelsRequest {
+  base_url: string;
+  api_key?: string;
+}
+
+export interface ConnectionModelsResponse {
+  models: string[];
 }

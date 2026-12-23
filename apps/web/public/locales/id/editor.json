@@ -260,7 +260,13 @@
     "files": "File",
     "skills": "Skill",
     "materials": "Referensi",
-    "menu": "Menu"
+    "menu": "Menu",
+    "workbench": "Ruang kerja",
+    "directory": "Daftar isi",
+    "resources": "Materi",
+    "conversations": "Percakapan",
+    "openConversation": "Buka percakapan",
+    "loadMore": "Muat lebih banyak"
   },
   "projectSwitcher": {
     "searchPlaceholder": "Cari proyek",

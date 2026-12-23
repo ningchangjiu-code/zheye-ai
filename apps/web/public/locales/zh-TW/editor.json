@@ -260,7 +260,13 @@
     "files": "專案檔案",
     "skills": "技能",
     "materials": "參考小說",
-    "menu": "選單"
+    "menu": "選單",
+    "workbench": "工作區",
+    "directory": "目錄",
+    "resources": "資料",
+    "conversations": "對話",
+    "openConversation": "開啟對話",
+    "loadMore": "載入更多"
   },
   "projectSwitcher": {
     "searchPlaceholder": "搜尋專案",

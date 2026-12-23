@@ -67,7 +67,9 @@
     "openWrittenFile": "「{{title}}」を開く",
     "loadEarlierMessages": "過去のメッセージを読み込む",
     "loadingEarlierMessages": "過去のメッセージを読み込み中…",
-    "projectContext": "プロジェクトの文脈"
+    "projectContext": "プロジェクトの文脈",
+    "noConversations": "会話はまだありません",
+    "sessionListFailed": "会話を読み込めませんでした"
   },
   "input": {
     "placeholder": "次に何を書くか、どう直すか伝えてください…",
@@ -587,7 +589,17 @@
     "doneHint": "以前のやり取りを要約しました。以降AIはこの要約とプロジェクトファイルをもとに作業します。",
     "summaryLabel": "AIが現在参照している要約"
   },
-  "contextInspector": {"title":"次の応答で使うプロジェクト文脈","description":"次の会話で参照できる作品資料です。","selected":"{{total}}件中{{count}}件","tokens":"約{{count}} tokens","searchLabel":"プロジェクト文脈を検索","searchPlaceholder":"人物、章、設定を検索","search":"検索","loading":"文脈を読み込み中…","empty":"作品資料が見つかりません","loadFailed":"プロジェクト文脈を読み込めませんでした","retry":"再試行"}
+  "contextInspector": {
+    "title": "次の応答で使うプロジェクト文脈",
+    "description": "次の会話で参照できる作品資料です。",
+    "selected": "{{total}}件中{{count}}件",
+    "tokens": "約{{count}} tokens",
+    "searchLabel": "プロジェクト文脈を検索",
+    "searchPlaceholder": "人物、章、設定を検索",
+    "search": "検索",
+    "loading": "文脈を読み込み中…",
+    "empty": "作品資料が見つかりません",
+    "loadFailed": "プロジェクト文脈を読み込めませんでした",
+    "retry": "再試行"
+  }
 }
-
-

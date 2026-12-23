@@ -682,3 +682,13 @@ def test_cost_budget_exhaustion_copy_never_leaks_internal_cap_details():
         assert msg.strip(), f"Empty error message for {lang}"
         for forbidden in ("5", "15", "¥", "cny", "rmb", "budget", "cost", "%", "元"):
             assert forbidden not in lowered, f"Leaked {forbidden!r} in {lang} error copy: {msg}"
+
+
+def test_self_hosted_model_calls_skip_internal_cost_budget(db_session, monkeypatch):
+    account = user(db_session)
+    monkeypatch.setenv("CREATIVE_MODE_UNLIMITED", "true")
+    request = payload(1000)
+
+    assert budget.reserve_model_call(request, user_id=account.id, now=NOW) is None
+    assert db_session.exec(select(AICostDailyBudget)).all() == []
+    assert db_session.exec(select(AICostReservation)).all() == []

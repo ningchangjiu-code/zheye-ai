@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from config.datetime_utils import normalize_datetime_to_utc
 from models.subscription import SubscriptionPlan, UsageQuota, UserSubscription
@@ -79,9 +79,9 @@ def _add_quota(db: Session, user_id: str, **kw) -> UsageQuota:
 
 
 @pytest.mark.unit
-def test_production_creative_mode_ignores_subscription_entitlements(monkeypatch):
+def test_self_hosted_creative_mode_ignores_subscription_entitlements_by_default(monkeypatch):
     monkeypatch.delenv("CREATIVE_MODE_UNLIMITED", raising=False)
-    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("ENVIRONMENT", "development")
 
     assert quota_service.get_plan_feature(None, "ai_conversations_per_day") == -1
     assert quota_service.get_plan_feature(None, "ai_conversations_lifetime") == -1
@@ -92,6 +92,23 @@ def test_production_creative_mode_ignores_subscription_entitlements(monkeypatch)
     monkeypatch.setenv("CREATIVE_MODE_UNLIMITED", "false")
     assert quota_service.get_plan_feature(None, "ai_conversations_per_day") == 3
     assert quota_service.get_plan_feature(None, "materials_library_access") is False
+
+
+@pytest.mark.unit
+def test_unlimited_ai_reservations_do_not_claim_a_free_network_share(
+    db_session: Session, test_user, free_plan, monkeypatch
+):
+    from models.free_ai_network_quota import FreeAINetworkReservation
+
+    monkeypatch.setenv("CREATIVE_MODE_UNLIMITED", "true")
+
+    assert quota_service.reserve_ai_conversation(
+        db_session,
+        test_user.id,
+        client_ip="203.0.113.4",
+        reservation_id="creative-run-1",
+    ) is not None
+    assert db_session.exec(select(FreeAINetworkReservation)).all() == []
 
 
 @pytest.mark.unit

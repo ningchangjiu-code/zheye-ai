@@ -1,35 +1,25 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { FolderOpen } from "lucide-react";
+import { BookOpenText, Library, MessagesSquare } from "lucide-react";
 import { useSidebarStore } from "../../stores/sidebarStore";
 
 const tabs = [
-  { id: 'files' as const, icon: FolderOpen },
+  { id: 'directory' as const, icon: BookOpenText },
+  { id: 'resources' as const, icon: Library },
+  { id: 'conversations' as const, icon: MessagesSquare },
 ];
 
 export const SidebarTabs: React.FC = () => {
   const { t } = useTranslation(['editor']);
   const { activeTab, setActiveTab } = useSidebarStore();
 
-  const effectiveActiveTab = 'files' as const;
-
-  React.useEffect(() => {
-    if (activeTab !== 'files') {
-      setActiveTab('files');
-    }
-  }, [activeTab, setActiveTab]);
-
-  const handleTabClick = (tabId: 'files') => {
-    setActiveTab(tabId);
-  };
-
-  const activeIndex = Math.max(0, tabs.findIndex((tab) => tab.id === effectiveActiveTab));
+  const activeIndex = Math.max(0, tabs.findIndex((tab) => tab.id === activeTab));
 
   return (
     <div
       role="tablist"
-      aria-label={t('editor:sidebar.files')}
-      className="relative flex h-12 shrink-0 border-b border-[hsl(var(--separator-color))]"
+      aria-label={t('editor:sidebar.workbench')}
+      className="relative flex h-11 shrink-0 border-b border-[hsl(var(--separator-color))]"
     >
       {/* GPU-composited sliding active indicator */}
       <span
@@ -41,7 +31,7 @@ export const SidebarTabs: React.FC = () => {
         }}
       />
       {tabs.map((tab) => {
-        const isActive = effectiveActiveTab === tab.id;
+        const isActive = activeTab === tab.id;
         const Icon = tab.icon;
         return (
           <button
@@ -49,15 +39,15 @@ export const SidebarTabs: React.FC = () => {
             type="button"
             role="tab"
             aria-selected={isActive}
-            onClick={() => handleTabClick(tab.id)}
-            className={`flex-1 flex flex-col items-center justify-center h-full transition-[color,transform] duration-[var(--duration-instant)] ease-[var(--ease-standard)] active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[hsl(var(--accent-primary)/0.6)] ${
+            onClick={() => setActiveTab(tab.id)}
+            className={`flex-1 flex items-center justify-center gap-1.5 h-full transition-colors duration-[var(--duration-instant)] ease-[var(--ease-standard)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[hsl(var(--accent-primary)/0.6)] ${
               isActive
                 ? "text-[hsl(var(--accent-primary))]"
                 : "text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
             }`}
           >
-            <Icon size={16} aria-hidden="true" />
-            <span className="text-xs mt-0.5 leading-none whitespace-nowrap">
+            <Icon size={14} aria-hidden="true" />
+            <span className="text-[12px] leading-none whitespace-nowrap">
               {t(`editor:sidebar.${tab.id}`)}
             </span>
           </button>

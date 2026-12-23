@@ -260,7 +260,13 @@
     "files": "Tệp",
     "skills": "Kỹ năng",
     "materials": "Tham khảo",
-    "menu": "Menu"
+    "menu": "Menu",
+    "workbench": "Không gian làm việc",
+    "directory": "Mục lục",
+    "resources": "Tư liệu",
+    "conversations": "Trò chuyện",
+    "openConversation": "Mở cuộc trò chuyện",
+    "loadMore": "Tải thêm"
   },
   "projectSwitcher": {
     "searchPlaceholder": "Tìm kiếm dự án",

@@ -67,10 +67,12 @@
     "openWrittenFile": "打开《{{title}}》",
     "loadEarlierMessages": "加载更早的对话",
     "loadingEarlierMessages": "正在加载更早的对话…",
-    "projectContext": "项目上下文"
+    "projectContext": "项目上下文",
+    "noConversations": "还没有对话",
+    "sessionListFailed": "无法加载对话"
   },
   "input": {
-    "placeholder": "聊聊接下来怎么写，或让 AI 帮你改稿…",
+    "placeholder": "写下你现在想到的事…",
     "placeholderWhileProcessing": "正在写作中，可先记下新想法…",
     "placeholderQuotaExhausted": "可先记下灵感，留在这里稍后发送…",
     "stop": "停止生成",
@@ -143,7 +145,8 @@
       "inspiration": "参考",
       "default": "来源"
     },
-    "label": "已附上下文"
+    "label": "已附上下文",
+    "openSource": "打开原文"
   },
   "workflow": {
     "iterationExhausted": "这一轮先做到这里",
@@ -587,7 +590,17 @@
     "doneHint": "较早的内容已整理成摘要，AI 之后以摘要和项目文件为准。",
     "summaryLabel": "AI 现在依据的摘要"
   },
-  "contextInspector": {"title":"AI 当前使用的项目上下文","description":"这里显示下一轮对话可调用的作品资料。","selected":"已选 {{count}} / {{total}} 条","tokens":"约 {{count}} tokens","searchLabel":"搜索作品上下文","searchPlaceholder":"搜索人物、章节或设定","search":"检索","loading":"正在读取上下文…","empty":"没有找到可用的作品资料","loadFailed":"项目上下文读取失败","retry":"重试"}
+  "contextInspector": {
+    "title": "AI 当前使用的项目上下文",
+    "description": "这里显示下一轮对话可调用的作品资料。",
+    "selected": "已选 {{count}} / {{total}} 条",
+    "tokens": "约 {{count}} tokens",
+    "searchLabel": "搜索作品上下文",
+    "searchPlaceholder": "搜索人物、章节或设定",
+    "search": "检索",
+    "loading": "正在读取上下文…",
+    "empty": "没有找到可用的作品资料",
+    "loadFailed": "项目上下文读取失败",
+    "retry": "重试"
+  }
 }
-
-

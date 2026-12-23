@@ -266,7 +266,13 @@
     "files": "Arquivos",
     "skills": "Habilidades",
     "materials": "Referências",
-    "menu": "Menu"
+    "menu": "Menu",
+    "workbench": "Espaço de trabalho",
+    "directory": "Índice",
+    "resources": "Materiais",
+    "conversations": "Conversas",
+    "openConversation": "Abrir conversa",
+    "loadMore": "Carregar mais"
   },
   "projectSwitcher": {
     "searchPlaceholder": "Pesquisar projetos",

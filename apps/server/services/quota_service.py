@@ -257,20 +257,14 @@ class QuotaService:
     def _creative_mode_unlimited() -> bool:
         """Production creative features are not gated by a subscription plan.
 
-        Explicit ``false`` keeps legacy plan-gated deployments available during
-        migration. Tests and local development retain their existing fixtures.
+        Self-hosted installations default to unlimited creative access. Explicit
+        ``false`` is reserved for deployments intentionally retaining the legacy
+        subscription product during migration.
         """
         raw = os.getenv("CREATIVE_MODE_UNLIMITED")
         if raw is not None:
             return raw.strip().lower() in {"1", "true", "yes", "on"}
-        environment = (
-            os.getenv("ENVIRONMENT")
-            or os.getenv("APP_ENV")
-            or os.getenv("RAILWAY_ENVIRONMENT")
-            or os.getenv("RAILWAY_ENVIRONMENT_NAME")
-            or ""
-        ).strip().lower()
-        return environment in {"production", "prod"}
+        return True
 
     def get_ai_conversation_limit(self, plan: SubscriptionPlan | None) -> int:
         """Daily AI conversation limit (-1 = unlimited) for checks, charges and quota views."""
@@ -665,7 +659,11 @@ class QuotaService:
             return None
 
         charged_period = normalize_datetime_to_utc(period_start)
-        claims_network_share = reservation_id is not None and plan.name == DEFAULT_FREE_PLAN_NAME
+        claims_network_share = (
+            reservation_id is not None
+            and plan.name == DEFAULT_FREE_PLAN_NAME
+            and (limit != -1 or lifetime_limit != -1)
+        )
         charged_day = beijing_date(charged_period)
         if claims_network_share:
             try:

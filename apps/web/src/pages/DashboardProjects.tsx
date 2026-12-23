@@ -8,7 +8,6 @@ import { DashboardEmptyState } from "../components/dashboard/DashboardEmptyState
 import { ProjectCard } from "../components/dashboard/ProjectCard";
 import { ProjectDeleteConfirmDialog } from "../components/dashboard/ProjectDeleteConfirmDialog";
 import { filterAndSortProjects, useProjectDeleteDialog } from "../hooks/useProjectList";
-import { PROJECT_TYPE_STYLES, SUPPORTED_PROJECT_TYPES } from "../components/dashboard/projectTypeStyles";
 import { Button } from "../components/ui/Button";
 import { useOptionalAuth } from "../contexts/AuthContext";
 import { useProject } from "../contexts/ProjectContext";
@@ -20,10 +19,8 @@ import {
   isProjectBootstrapAvailable,
   startProjectBootstrap,
 } from "../lib/workbenchBootstrap";
-import type { ProjectType } from "../types";
 import { useIsMobile, useIsTablet } from "../hooks/useMediaQuery";
 import { DashboardPageHeader } from "../components/dashboard/DashboardPageHeader";
-import { DashboardFilterPills, type FilterPillOption } from "../components/dashboard/DashboardFilterPills";
 
 export default function DashboardProjects() {
   const { t } = useTranslation(['dashboard', 'common']);
@@ -45,7 +42,6 @@ export default function DashboardProjects() {
   const showDeleteAction = isMobile || isTablet;
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterType, setFilterType] = useState<ProjectType | "all">("all");
   const {
     pendingDeleteProjectId,
     setPendingDeleteProjectId,
@@ -74,21 +70,9 @@ export default function DashboardProjects() {
     }
   }, [queryClient, userId]);
 
-  // Filter options for DashboardFilterPills
-  const filterOptions: FilterPillOption<ProjectType | "all">[] = useMemo(() => {
-    return [
-      { value: "all", label: t('projects.filterAll') },
-      ...SUPPORTED_PROJECT_TYPES.map((type) => ({
-        value: type,
-        label: t(PROJECT_TYPE_STYLES[type].labelKey),
-        icon: PROJECT_TYPE_STYLES[type].icon,
-      })),
-    ];
-  }, [t]);
-
   const filteredProjects = useMemo(
-    () => filterAndSortProjects(projects, searchQuery, filterType),
-    [projects, searchQuery, filterType],
+    () => filterAndSortProjects(projects, searchQuery),
+    [projects, searchQuery],
   );
 
   return (
@@ -107,18 +91,11 @@ export default function DashboardProjects() {
         }
       />
 
-      {/* Search and Filter — progressive disclosure: only show when there are projects to filter */}
-      {!loading && !error && projects.length > 0 && <div className={`flex ${isMobile ? "flex-col gap-3" : "items-center gap-4"} mb-6`}>
+      {!loading && !error && projects.length > 0 && <div className="mb-6">
         <DashboardSearchBar
           value={searchQuery}
           onChange={setSearchQuery}
           placeholder={t('projects.searchPlaceholder')}
-          className="flex-1"
-        />
-        <DashboardFilterPills
-          options={filterOptions}
-          value={filterType}
-          onChange={setFilterType}
         />
       </div>}
 
@@ -148,17 +125,14 @@ export default function DashboardProjects() {
       {!loading && !error && filteredProjects.length === 0 && (
         <DashboardEmptyState
           icon={Book}
-          title={searchQuery || filterType !== "all" ? t('projects.noMatch') : t('projects.empty')}
-          description={searchQuery || filterType !== "all" ? t('projects.tryDifferent') : t('projects.emptyHintProjectsPage')}
+          title={searchQuery ? t('projects.noMatch') : t('projects.empty')}
+          description={searchQuery ? t('projects.tryDifferent') : t('projects.emptyHintProjectsPage')}
           action={
-            searchQuery || filterType !== "all" ? (
+            searchQuery ? (
               <Button
                 variant="secondary"
                 size={isMobile ? "touch" : "md"}
-                onClick={() => {
-                  setSearchQuery("");
-                  setFilterType("all");
-                }}
+                onClick={() => setSearchQuery("")}
               >
                 {t('projects.clearFilters')}
               </Button>

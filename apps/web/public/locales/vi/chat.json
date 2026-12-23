@@ -67,7 +67,9 @@
     "openWrittenFile": "Mở “{{title}}”",
     "loadEarlierMessages": "Tải tin nhắn cũ hơn",
     "loadingEarlierMessages": "Đang tải tin nhắn cũ hơn…",
-    "projectContext": "Ngữ cảnh dự án"
+    "projectContext": "Ngữ cảnh dự án",
+    "noConversations": "Chưa có cuộc trò chuyện",
+    "sessionListFailed": "Không thể tải các cuộc trò chuyện"
   },
   "input": {
     "placeholder": "Tiếp theo chúng ta sẽ viết hay sửa gì nào…",
@@ -587,7 +589,17 @@
     "doneHint": "Các tin nhắn trước đó đã được tóm tắt; AI hiện tiếp tục làm việc từ bản tóm tắt đó cùng các tệp dự án của bạn.",
     "summaryLabel": "Bản tóm tắt AI đang dùng để tiếp tục"
   },
-  "contextInspector": {"title":"Ngữ cảnh dự án cho lượt tiếp theo","description":"Các nguồn có thể dùng trong lượt trò chuyện tiếp theo.","selected":"{{count}}/{{total}} nguồn","tokens":"Khoảng {{count}} tokens","searchLabel":"Tìm trong ngữ cảnh dự án","searchPlaceholder":"Tìm nhân vật, chương hoặc thiết lập","search":"Tìm","loading":"Đang tải ngữ cảnh…","empty":"Không tìm thấy nguồn của dự án","loadFailed":"Không thể tải ngữ cảnh dự án","retry":"Thử lại"}
+  "contextInspector": {
+    "title": "Ngữ cảnh dự án cho lượt tiếp theo",
+    "description": "Các nguồn có thể dùng trong lượt trò chuyện tiếp theo.",
+    "selected": "{{count}}/{{total}} nguồn",
+    "tokens": "Khoảng {{count}} tokens",
+    "searchLabel": "Tìm trong ngữ cảnh dự án",
+    "searchPlaceholder": "Tìm nhân vật, chương hoặc thiết lập",
+    "search": "Tìm",
+    "loading": "Đang tải ngữ cảnh…",
+    "empty": "Không tìm thấy nguồn của dự án",
+    "loadFailed": "Không thể tải ngữ cảnh dự án",
+    "retry": "Thử lại"
+  }
 }
-
-

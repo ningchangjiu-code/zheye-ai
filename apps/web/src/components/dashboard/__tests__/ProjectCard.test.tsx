@@ -54,14 +54,13 @@ describe('ProjectCard', () => {
   it.each([
     ['without a description', ''],
     ['with a description', 'A long synopsis that takes up two lines of the card.'],
-  ])('keeps the progress line in the bottom-anchored footer %s', (_label, description) => {
+  ])('keeps writing activity close to the project title %s', (_label, description) => {
     const { card } = renderCard({ description })
 
     const footer = within(card).getByTestId('project-card-footer')
-    // The footer is pushed to the bottom, so progress lines align across a grid row
-    // whether or not a card has a description above them.
-    expect(footer).toHaveClass('mt-auto')
+    expect(footer).toHaveClass('pt-2')
     expect(within(footer).getByTestId('project-progress')).toHaveTextContent('chapters written')
+    expect(within(card).queryByText('Novel')).not.toBeInTheDocument()
   })
 
   it('names the delete button and does not open the project when it is activated by keyboard', () => {

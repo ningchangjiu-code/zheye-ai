@@ -1,5 +1,5 @@
 /**
- * 48px ChatPanel header bar with QuotaBadge, AI Memory action, and New Session action.
+ * Quiet conversation header with context, memory, and new-session actions.
  *
  * @module components/chat/ChatPanelHeader
  */
@@ -41,51 +41,46 @@ export const ChatPanelHeader: React.FC<ChatPanelHeaderProps> = ({
   const activeLanguage = i18n?.resolvedLanguage || i18n?.language;
   const displayTitle = sessionTitle
     ? formatChatSessionTitle(sessionTitle, t, activeLanguage)
-    : t("chat:panel.title");
+    : t("chat:panel.conversation", { defaultValue: activeLanguage?.startsWith("zh") ? "对话" : "Conversation" });
 
   return (
     <div
       ref={headerRef}
-      className="shrink-0 flex items-center justify-between border-b border-[hsl(var(--separator-color))] h-12 px-3"
+      className="shrink-0 border-b border-[hsl(var(--separator-color)/0.65)] px-3"
     >
-      {/* 右栏可能只有 300px 宽：标题不折行，状态词放不下就省略，额度用紧凑胶囊。 */}
-      <div
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
-        data-testid="chat-panel-header-title"
-      >
-        <span className="min-w-0 truncate whitespace-nowrap text-sm font-medium text-[hsl(var(--text-primary))]">
-          {displayTitle}
-        </span>
-        {isStreaming && (
-          <span className="min-w-0 truncate whitespace-nowrap text-xs text-[hsl(var(--success-text))] animate-[breathe_1.5s_ease-in-out_infinite] motion-reduce:animate-none">
-            · {t("chat:panel.processing")}
+      <div className="mx-auto flex h-12 w-full max-w-[52rem] items-center justify-between gap-3">
+        <div
+          className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden"
+          data-testid="chat-panel-header-title"
+        >
+          <span className="min-w-0 truncate whitespace-nowrap text-[13px] font-medium tracking-[0.01em] text-[hsl(var(--text-primary))]">
+            {displayTitle}
           </span>
-        )}
-        {isLoadingHistory && (
-          <span className="min-w-0 truncate whitespace-nowrap text-xs text-[hsl(var(--text-secondary))]">
-            · {t("chat:panel.loadingHistory")}
-          </span>
-        )}
-      </div>
-      <div
-        className={`flex shrink-0 items-center ${isMobile ? "gap-1" : "gap-2"}`}
-        data-testid="chat-panel-header-actions"
-      >
-        {onInspectContext && (
+          {(isStreaming || isLoadingHistory) && (
+            <span className="min-w-0 truncate whitespace-nowrap text-[11px] text-[hsl(var(--text-secondary))]">
+              {isStreaming ? t("chat:panel.processing") : t("chat:panel.loadingHistory")}
+            </span>
+          )}
+        </div>
+        <div
+          className={`flex shrink-0 items-center ${isMobile ? "gap-0.5" : "gap-1"}`}
+          data-testid="chat-panel-header-actions"
+        >
+          {onInspectContext && (
           <IconButton
             onClick={onInspectContext}
             size={isMobile ? "touch" : "md"}
             label={t("chat:panel.projectContext")}
             icon={<Layers3 size={isMobile ? 18 : 16} />}
           />
-        )}
-        <IconButton
+          )}
+          <IconButton
           onClick={onOpenAIMemory}
           size={isMobile ? "touch" : "md"}
           label={t("chat:panel.aiMemory")}
           icon={<BookMarked size={isMobile ? 18 : 16} />}
-        />
-        <IconButton
+          />
+          <IconButton
           onClick={onRequestNewChat}
           disabled={isCreatingSession || newChatPending || isAlreadyEmptyNewChat}
           aria-busy={isCreatingSession}
@@ -108,7 +103,8 @@ export const ChatPanelHeader: React.FC<ChatPanelHeaderProps> = ({
               <Plus size={isMobile ? 18 : 16} />
             )
           }
-        />
+          />
+        </div>
       </div>
     </div>
   );

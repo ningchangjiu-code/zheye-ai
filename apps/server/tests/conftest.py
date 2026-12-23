@@ -13,6 +13,9 @@ from tests._pg_test_utils import (
 # `database` / `main` so sync_engine, flows, and Alembic all target real PostgreSQL.
 _WORKER_DB_URL, _WORKER_ADMIN_URL, _WORKER_DB_NAME = create_worker_postgres_db()
 os.environ["DATABASE_URL"] = _WORKER_DB_URL
+# Legacy quota tests opt into the historical enforcement mode explicitly. The
+# application itself defaults self-hosted creative access to unlimited.
+os.environ["CREATIVE_MODE_UNLIMITED"] = "false"
 
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402

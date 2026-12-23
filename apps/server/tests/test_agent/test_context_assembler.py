@@ -445,6 +445,64 @@ class TestContextAssembler:
         # Deleted attached file should not be included
         assert result.original_item_count == 0
 
+    def test_attached_folder_includes_only_live_descendant_files_once(
+        self,
+        db_session,
+        test_project,
+        create_file,
+    ):
+        folder = create_file("人物", "folder")
+        nested_folder = create_file("主角", "folder", parent_id=folder.id, order=0)
+        character = create_file("林栖", "character", "在雨夜离开故乡。", parent_id=nested_folder.id, order=0)
+        deleted = create_file("废稿", "draft", "已删除", parent_id=folder.id, order=1)
+        deleted.is_deleted = True
+        db_session.add(deleted)
+        db_session.commit()
+
+        assembler = ContextAssembler()
+        items = assembler.get_attached_files(
+            db_session,
+            test_project.id,
+            [folder.id, character.id],
+        )
+
+        assert [item.id for item in items] == [character.id]
+        assert items[0].content == "在雨夜离开故乡。"
+        assert items[0].priority == ContextPriority.CRITICAL
+        assert items[0].metadata["attached"] is True
+
+    def test_attached_folder_does_not_include_files_from_another_project(
+        self,
+        db_session,
+        test_project,
+        test_user,
+        create_file,
+    ):
+        folder = create_file("正文", "folder")
+        other_project = Project(
+            name="Other project",
+            description="Another project",
+            user_id=test_user.id,
+        )
+        db_session.add(other_project)
+        db_session.commit()
+        db_session.refresh(other_project)
+
+        foreign_child = File(
+            title="不应读取",
+            content="跨作品正文",
+            file_type="draft",
+            project_id=other_project.id,
+            user_id=test_user.id,
+            parent_id=folder.id,
+        )
+        db_session.add(foreign_child)
+        db_session.commit()
+
+        items = ContextAssembler().get_attached_files(db_session, test_project.id, [folder.id])
+
+        assert items == []
+
     def test_assemble_file_inventory(
         self,
         db_session,

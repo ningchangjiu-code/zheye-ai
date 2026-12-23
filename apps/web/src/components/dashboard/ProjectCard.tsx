@@ -4,7 +4,6 @@ import { Trash2 } from "../icons";
 import { IconButton } from "../ui/IconButton";
 import { ProjectProgressLine } from "../ProjectProgressLine";
 import { RelativeTime } from "../RelativeTime";
-import { getProjectTypeStyle } from "./projectTypeStyles";
 import type { Project, ProjectProgress } from "../../types";
 
 export interface ProjectCardProps {
@@ -22,10 +21,9 @@ export interface ProjectCardProps {
 /**
  * The project card on the dashboard home and on "我的项目".
  *
- * Card type: quiet type eyebrow on top, title 14/600, description 12/400 (same at every
- * width). Progress and relative time sit together in one hairline-separated `mt-auto`
- * footer, so cards with and without a description line their footers up along the bottom
- * of a grid row.
+ * A project title and its writing activity are the only visible metadata here. The
+ * backend project type is retained for legacy folder and export behavior, but it does
+ * not define a creative format that the author has to commit to in the interface.
  */
 export const ProjectCard = React.memo(function ProjectCard({
   project,
@@ -37,9 +35,6 @@ export const ProjectCard = React.memo(function ProjectCard({
   "data-testid": testId,
 }: ProjectCardProps) {
   const { t } = useTranslation(["dashboard"]);
-  const style = getProjectTypeStyle(project.project_type);
-  const TypeIcon = style.icon;
-
   const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (e.button !== 0 || !onPrefetch || !project.id) return;
     onPrefetch(project.id);
@@ -49,21 +44,17 @@ export const ProjectCard = React.memo(function ProjectCard({
     <article
       onClick={() => onOpen(project.id)}
       onPointerDown={handlePointerDown}
-      className="group relative flex flex-col rounded-2xl border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-secondary))] p-5 cursor-pointer transition-[border-color,box-shadow,background-color] duration-[var(--duration-fast)] ease-[var(--ease-standard)] hover:border-[hsl(var(--accent-primary)/0.3)] hover:shadow-sm"
+      className="group relative flex flex-col border-b border-[hsl(var(--separator-color))] px-1 py-4 cursor-pointer transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)] hover:bg-[hsl(var(--bg-tertiary)/0.38)] first:border-t"
       data-testid={testId}
     >
       <button
         type="button"
         onClick={(event) => { event.stopPropagation(); onOpen(project.id); }}
         aria-label={t("dashboard:projects.openProject", { defaultValue: "打开项目「{{name}}」", name: project.name })}
-        className="absolute inset-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary)/0.5)]"
+        className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[hsl(var(--accent-primary)/0.5)]"
       />
       <div className="relative pointer-events-none flex flex-1 flex-col">
         <div className="flex items-center justify-between gap-2">
-          <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${style.colorClass}`}>
-            <TypeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{t(style.labelKey)}</span>
-          </span>
           <IconButton
             label={t("projects.deleteProject")}
             tone="danger"
@@ -81,7 +72,7 @@ export const ProjectCard = React.memo(function ProjectCard({
 
         <h3
           title={project.name}
-          className="mt-2 line-clamp-2 text-sm font-semibold leading-snug tracking-[-0.01em] text-[hsl(var(--text-primary))]"
+          className="line-clamp-2 text-[15px] font-medium leading-snug tracking-[-0.01em] text-[hsl(var(--text-primary))]"
         >
           {project.name}
         </h3>
@@ -94,9 +85,9 @@ export const ProjectCard = React.memo(function ProjectCard({
 
         <div
           data-testid="project-card-footer"
-          className="mt-auto pt-4"
+          className="pt-2"
         >
-          <div className="flex items-center justify-between gap-3 border-t border-[hsl(var(--separator-color)/0.55)] pt-3">
+          <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
               <ProjectProgressLine progress={progress} projectType={project.project_type} />
             </div>

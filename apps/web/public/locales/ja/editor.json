@@ -260,7 +260,13 @@
     "files": "ファイル",
     "skills": "スキル",
     "materials": "参考資料",
-    "menu": "メニュー"
+    "menu": "メニュー",
+    "workbench": "ワークスペース",
+    "directory": "目次",
+    "resources": "資料",
+    "conversations": "会話",
+    "openConversation": "会話を開く",
+    "loadMore": "さらに読み込む"
   },
   "projectSwitcher": {
     "searchPlaceholder": "プロジェクトを検索",

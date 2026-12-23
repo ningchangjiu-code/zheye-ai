@@ -67,7 +67,9 @@
     "openWrittenFile": "Buka “{{title}}”",
     "loadEarlierMessages": "Muat pesan sebelumnya",
     "loadingEarlierMessages": "Memuat pesan sebelumnya…",
-    "projectContext": "Konteks proyek"
+    "projectContext": "Konteks proyek",
+    "noConversations": "Belum ada percakapan",
+    "sessionListFailed": "Percakapan tidak dapat dimuat"
   },
   "input": {
     "placeholder": "Apa yang ingin kita tulis atau revisi berikutnya…",
@@ -587,7 +589,17 @@
     "doneHint": "Pesan-pesan sebelumnya telah diringkas; AI kini bekerja berdasarkan ringkasan tersebut dan file proyek Anda.",
     "summaryLabel": "Ringkasan yang kini digunakan AI"
   },
-  "contextInspector": {"title":"Konteks proyek untuk giliran berikutnya","description":"Sumber yang tersedia untuk percakapan berikutnya.","selected":"{{count}} dari {{total}} sumber","tokens":"Sekitar {{count}} token","searchLabel":"Cari konteks proyek","searchPlaceholder":"Cari karakter, bab, atau pengaturan","search":"Cari","loading":"Memuat konteks…","empty":"Sumber proyek tidak ditemukan","loadFailed":"Konteks proyek tidak dapat dimuat","retry":"Coba lagi"}
+  "contextInspector": {
+    "title": "Konteks proyek untuk giliran berikutnya",
+    "description": "Sumber yang tersedia untuk percakapan berikutnya.",
+    "selected": "{{count}} dari {{total}} sumber",
+    "tokens": "Sekitar {{count}} token",
+    "searchLabel": "Cari konteks proyek",
+    "searchPlaceholder": "Cari karakter, bab, atau pengaturan",
+    "search": "Cari",
+    "loading": "Memuat konteks…",
+    "empty": "Sumber proyek tidak ditemukan",
+    "loadFailed": "Konteks proyek tidak dapat dimuat",
+    "retry": "Coba lagi"
+  }
 }
-
-

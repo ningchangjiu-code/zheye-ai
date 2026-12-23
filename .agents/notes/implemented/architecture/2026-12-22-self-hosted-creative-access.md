@@ -1,0 +1,21 @@
+# Self-hosted creative access without product quotas
+
+## Problem
+
+The inherited subscription system can block self-hosted authors from creating projects, sending AI requests, keeping file history, and using material tools. A per-day internal model-cost budget can also stop ordinary self-hosted model calls even when the upstream service accepts them. Account-owned model connections are encrypted and used as defaults, but authors cannot discover endpoint models or select a different model for one chat turn.
+
+## Decision
+
+Self-hosted operation treats creative capabilities as unlimited unless `CREATIVE_MODE_UNLIMITED=false` is explicitly set for a legacy deployment. Unlimited accounts do not claim the shared free-account AI network allowance. The internal model-cost budget does not block ordinary creative calls in this mode, while actual provider errors and limits, request size and concurrency controls, authentication, version concurrency, and material processing safety bounds remain active. Existing quota, subscription, usage, and billing rows are retained for compatibility and reporting.
+
+An authenticated user can query the model IDs available at an OpenAI-compatible endpoint without storing a newly supplied key. The endpoint uses the supplied key or the user's existing encrypted key. Chat may select a model ID for one request while using the saved account endpoint and credential. The saved model remains the default. Credential validation and network errors return sanitized messages.
+
+## Alternatives considered
+
+- Keep the existing quotas and mark every account as paid. This preserves the existing entitlement tree, but continues to represent private creative use as a paid plan and leaves plan records in the control path.
+- Delete subscription and usage schema. This would remove historical billing concepts, but could destroy existing account history and migration compatibility. Keep the data and remove its ability to block self-hosted creative work.
+- Run a generated chat completion as the connection test. This verifies inference, but spends provider tokens for every check. Use the authenticated models endpoint and retain manual model-ID entry for providers that do not implement model listing.
+
+## Consequences
+
+Self-hosted installations are usable without configuring a plan or free-tier switch. Deployments can explicitly restore the old plan enforcement during transition. Users can select listed or manually entered model IDs. Providers may reject model-list requests despite supporting inference, in which case the model can still be entered manually and the next real chat remains the definitive inference check.

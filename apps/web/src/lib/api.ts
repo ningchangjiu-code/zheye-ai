@@ -3,7 +3,13 @@
  * callers keep importing from `lib/api` without exposing a `/src/lib/api/` path
  * segment in Vite dev module URLs that collides with API route matchers.
  */
-export { authApi, type ModelConnectionPreferences, type UpdateModelConnectionPreferences } from "./apiModules/authApi";
+export {
+  authApi,
+  type ModelConnectionPreferences,
+  type UpdateModelConnectionPreferences,
+  type ListConnectionModelsRequest,
+  type ConnectionModelsResponse,
+} from "./apiModules/authApi";
 export { exportApi, type DraftExportResult } from "./apiModules/exportApi";
 export {
   projectApi,

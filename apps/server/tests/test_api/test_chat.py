@@ -57,6 +57,101 @@ class TestChatAPI:
         tail = (await client.get(f"/api/v1/chat/session/{project.id}/recent", params={"limit": 2}, headers=headers)).json()
         assert [m["content"] for m in tail] == ["message-3", "message-4"]
 
+    async def test_lists_owned_sessions_and_reads_an_inactive_session_history(
+        self, client: AsyncClient, db_session: Session
+    ):
+        user, headers, project = make_user_project(db_session)
+        other_user, other_headers, other_project = make_user_project(db_session)
+        timestamp = utcnow()
+        old = make_chat_session(
+            db_session,
+            user.id,
+            project.id,
+            title="旧构思",
+            is_active=False,
+            message_count=3,
+        )
+        old.created_at = timestamp - timedelta(days=2)
+        old.updated_at = timestamp - timedelta(days=1)
+        active = make_chat_session(
+            db_session,
+            user.id,
+            project.id,
+            title="正在讨论",
+            is_active=True,
+            message_count=0,
+        )
+        active.created_at = timestamp
+        active.updated_at = timestamp
+        foreign = make_chat_session(
+            db_session,
+            other_user.id,
+            other_project.id,
+            title="另一部作品",
+            is_active=False,
+            message_count=4,
+        )
+        db_session.add_all([old, active, foreign])
+        db_session.add_all(
+            [
+                ChatMessage(
+                    session_id=old.id,
+                    role="user" if index % 2 == 0 else "assistant",
+                    content=f"旧消息-{index}",
+                    created_at=timestamp + timedelta(seconds=index),
+                )
+                for index in range(3)
+            ]
+        )
+        db_session.commit()
+
+        listing = await client.get(
+            f"/api/v1/chat/session/{project.id}/list",
+            params={"limit": 1},
+            headers=headers,
+        )
+        assert listing.status_code == 200
+        assert listing.json() == {
+            "sessions": [
+                {
+                    "id": active.id,
+                    "user_id": user.id,
+                    "project_id": project.id,
+                    "title": "正在讨论",
+                    "is_active": True,
+                    "message_count": 0,
+                    "created_at": active.created_at.isoformat().replace("+00:00", "Z"),
+                    "updated_at": active.updated_at.isoformat().replace("+00:00", "Z"),
+                }
+            ],
+            "has_more": True,
+        }
+
+        history = await client.get(
+            f"/api/v1/chat/session/{project.id}/history/{old.id}/recent",
+            params={"limit": 2},
+            headers=headers,
+        )
+        assert history.status_code == 200
+        assert [message["content"] for message in history.json()] == ["旧消息-1", "旧消息-2"]
+        assert history.headers["x-has-more"] == "true"
+        db_session.refresh(old)
+        db_session.refresh(active)
+        assert old.is_active is False
+        assert active.is_active is True
+
+        denied = await client.get(
+            f"/api/v1/chat/session/{project.id}/history/{foreign.id}/recent",
+            headers=headers,
+        )
+        assert denied.status_code == 404
+
+        other_listing = await client.get(
+            f"/api/v1/chat/session/{project.id}/list",
+            headers=other_headers,
+        )
+        assert other_listing.status_code == 403
+
     @pytest.mark.parametrize("limit", [0, -1, 101])
     async def test_history_endpoints_reject_out_of_range_limits(self, client: AsyncClient, db_session: Session, limit: int):
         _, headers, project = make_user_project(db_session)

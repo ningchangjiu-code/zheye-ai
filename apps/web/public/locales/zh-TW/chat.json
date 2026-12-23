@@ -67,7 +67,9 @@
     "openWrittenFile": "開啟《{{title}}》",
     "loadEarlierMessages": "載入更早的對話",
     "loadingEarlierMessages": "正在載入更早的對話…",
-    "projectContext": "專案上下文"
+    "projectContext": "專案上下文",
+    "noConversations": "還沒有對話",
+    "sessionListFailed": "無法載入對話"
   },
   "input": {
     "placeholder": "聊聊接下來怎麼寫，或讓 AI 幫你改稿…",
@@ -587,7 +589,17 @@
     "doneHint": "較早的內容已整理為摘要，AI 之後將以摘要與專案檔案為準。",
     "summaryLabel": "AI 目前依據的摘要"
   },
-  "contextInspector": {"title":"下一輪回覆使用的專案上下文","description":"下一輪對話可參考的作品資料。","selected":"已選 {{count}} / {{total}} 條","tokens":"約 {{count}} tokens","searchLabel":"搜尋專案上下文","searchPlaceholder":"搜尋人物、章節或設定","search":"搜尋","loading":"正在讀取上下文…","empty":"找不到可用的作品資料","loadFailed":"專案上下文讀取失敗","retry":"重試"}
+  "contextInspector": {
+    "title": "下一輪回覆使用的專案上下文",
+    "description": "下一輪對話可參考的作品資料。",
+    "selected": "已選 {{count}} / {{total}} 條",
+    "tokens": "約 {{count}} tokens",
+    "searchLabel": "搜尋專案上下文",
+    "searchPlaceholder": "搜尋人物、章節或設定",
+    "search": "搜尋",
+    "loading": "正在讀取上下文…",
+    "empty": "找不到可用的作品資料",
+    "loadFailed": "專案上下文讀取失敗",
+    "retry": "重試"
+  }
 }
-
-

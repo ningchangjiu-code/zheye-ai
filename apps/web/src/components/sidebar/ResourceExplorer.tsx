@@ -59,6 +59,8 @@ const RECENT_LIMIT = 12;
 
 interface ResourceExplorerProps {
   className?: string;
+  /** When provided, the workspace sidebar owns the directory/resource switch. */
+  view?: ViewMode;
 }
 
 interface NewResourceDialogState {
@@ -351,7 +353,7 @@ const ContextAction: React.FC<{
   </button>
 );
 
-export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = "" }) => {
+export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = "", view }) => {
   const { t } = useTranslation(["editor", "common"]);
   const auth = useOptionalAuth();
   const userId = auth?.user?.id ?? "";
@@ -368,8 +370,8 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
   } = useFileTree();
 
   const scope = currentProjectId && userId ? `${userId}:${currentProjectId}` : "";
-  const [modeState, setModeState] = useState<{ scope: string; mode: ViewMode }>({ scope: "", mode: "all" });
-  const mode = modeState.scope === scope ? modeState.mode : "all";
+  const [modeState, setModeState] = useState<{ scope: string; mode: ViewMode }>({ scope: "", mode: "chapters" });
+  const mode = view ?? (modeState.scope === scope ? modeState.mode : "chapters");
   const [filter, setFilter] = useState<ResourceFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [contentResults, setContentResults] = useState<ResourceSearchResult[]>([]);
@@ -415,6 +417,21 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
     () => tree.find((node) => node.file_type === "folder" && (node.id.endsWith("-draft-folder") || node.id.endsWith("-script-folder"))) ?? null,
     [tree],
   );
+  const resourceTree = useMemo(() => {
+    const canonicalResourceSuffixes = [
+      "-outline-folder",
+      "-character-folder",
+      "-lore-folder",
+      "-plot-folder",
+      "-material-folder",
+    ];
+    return tree.filter((node) => {
+      if (node.id === chapterRoot?.id) return false;
+      if (node.file_type !== "folder") return true;
+      const isCanonicalResourceRoot = canonicalResourceSuffixes.some((suffix) => node.id.endsWith(suffix));
+      return !isCanonicalResourceRoot || (node.children?.length ?? 0) > 0;
+    });
+  }, [chapterRoot?.id, tree]);
   const titleSearch = useFileSearch({ tree, query: searchQuery, maxResults: 50 });
 
   useEffect(() => {
@@ -424,7 +441,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
       const saved = localStorage.getItem(`zheye_resource_view:${scope}`);
       if (saved === "chapters" || saved === "all") setModeState({ scope, mode: saved });
     } catch {
-      setModeState({ scope, mode: "all" });
+      setModeState({ scope, mode: "chapters" });
     }
   }, [scope]);
 
@@ -486,7 +503,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
   }, []);
 
   const setMode = (nextMode: ViewMode) => {
-    if (scope) setModeState({ scope, mode: nextMode });
+    if (!view && scope) setModeState({ scope, mode: nextMode });
   };
 
   const recordRecent = useCallback((id: string) => {
@@ -820,8 +837,8 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
   }, [contentResults, titleResults]);
 
   const baseTree = useMemo(
-    () => (mode === "chapters" ? (chapterRoot ? [chapterRoot] : []) : tree),
-    [chapterRoot, mode, tree],
+    () => (mode === "chapters" ? (chapterRoot ? [chapterRoot] : []) : resourceTree),
+    [chapterRoot, mode, resourceTree],
   );
   const displayedTree = useMemo(() => {
     if (filter === "favorites") return filterTree(baseTree, (node) => getResourceMetadata(node).folio_favorite === true);
@@ -914,7 +931,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
           </div>
         </div>
 
-        {!showTrash && (
+        {!showTrash && !view && (
           <div className="mt-3 flex border-b border-[hsl(var(--separator-color))]" role="tablist" aria-label={t("editor:resourceExplorer.view")}>
             {(["chapters", "all"] as const).map((value) => (
               <button

@@ -5,7 +5,7 @@ import enEditor from '../../../../public/locales/en/editor.json';
 import { SidebarTabs } from '../SidebarTabs';
 
 const mocks = vi.hoisted(() => ({
-  activeTab: 'files' as 'files' | 'skills' | 'materials' | 'dashboard',
+  activeTab: 'directory' as 'directory' | 'resources' | 'conversations',
   setActiveTab: vi.fn(),
   locale: 'zh' as 'zh' | 'en',
 }));
@@ -32,32 +32,28 @@ vi.mock('../../../stores/sidebarStore', () => ({
 describe('SidebarTabs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.activeTab = 'files';
+    mocks.activeTab = 'directory';
     mocks.locale = 'zh';
   });
 
-  it('labels the third tab as 参考小说 in Chinese to distinguish it from the project 素材 folder', () => {
+  it('offers directory, resources and conversations as workspace views', () => {
     render(<SidebarTabs />);
 
-    expect(screen.getByRole('tab', { name: '项目文件' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '技能' })).toBeInTheDocument();
-    const refTab = screen.getByRole('tab', { name: '参考小说' });
-    expect(refTab).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: '素材库' })).not.toBeInTheDocument();
-
-    fireEvent.click(refTab);
-    expect(mocks.setActiveTab).toHaveBeenCalledWith('materials');
+    expect(screen.getByRole('tab', { name: '目录' })).toHaveAttribute('aria-selected', 'true');
+    const resources = screen.getByRole('tab', { name: '资料' });
+    const conversations = screen.getByRole('tab', { name: '对话' });
+    fireEvent.click(resources);
+    expect(mocks.setActiveTab).toHaveBeenCalledWith('resources');
+    fireEvent.click(conversations);
+    expect(mocks.setActiveTab).toHaveBeenCalledWith('conversations');
   });
 
-  it('labels the third tab as References in English without wrapping', () => {
+  it('uses concise localized labels in English', () => {
     mocks.locale = 'en';
     render(<SidebarTabs />);
 
-    expect(screen.getByRole('tab', { name: 'Files' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Skills' })).toBeInTheDocument();
-    const refTab = screen.getByRole('tab', { name: 'References' });
-    expect(refTab).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Materials' })).not.toBeInTheDocument();
-    expect(refTab.querySelector('span')).toHaveClass('whitespace-nowrap');
+    expect(screen.getByRole('tab', { name: 'Directory' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Resources' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Conversations' })).toBeInTheDocument();
   });
 });

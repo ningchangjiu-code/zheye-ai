@@ -98,32 +98,32 @@ const SPLIT_LAYOUT_PRESETS: Record<SplitLayoutVariant, SplitLayoutPreset> = {
   desktop: {
     containerClassName:
       "h-dvh overflow-hidden bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] flex flex-col fixed inset-0",
-    sidebar: { defaultSize: "20%", minSize: 180 },
-    editor: { defaultSize: "48%", minSize: "30%" },
-    chat: { defaultSize: "32%", minSize: 300 },
+    sidebar: { defaultSize: "18%", minSize: 180 },
+    editor: { defaultSize: "54%", minSize: "34%" },
+    chat: { defaultSize: "28%", minSize: 300 },
     layout: {
-      [SPLIT_PANEL_IDS.sidebar]: 20,
-      [SPLIT_PANEL_IDS.editor]: 48,
-      [SPLIT_PANEL_IDS.chat]: 32,
+      [SPLIT_PANEL_IDS.sidebar]: 18,
+      [SPLIT_PANEL_IDS.editor]: 54,
+      [SPLIT_PANEL_IDS.chat]: 28,
     },
   },
   tablet: {
     containerClassName:
       "viewport-shell h-dvh overflow-hidden bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] flex flex-col fixed inset-0",
-    sidebar: { defaultSize: "25%", minSize: "20%" },
-    editor: { defaultSize: "40%", minSize: "30%" },
-    chat: { defaultSize: "35%", minSize: 280 },
+    sidebar: { defaultSize: "22%", minSize: "20%" },
+    editor: { defaultSize: "49%", minSize: "32%" },
+    chat: { defaultSize: "29%", minSize: 280 },
     layout: {
-      [SPLIT_PANEL_IDS.sidebar]: 25,
-      [SPLIT_PANEL_IDS.editor]: 40,
-      [SPLIT_PANEL_IDS.chat]: 35,
+      [SPLIT_PANEL_IDS.sidebar]: 22,
+      [SPLIT_PANEL_IDS.editor]: 49,
+      [SPLIT_PANEL_IDS.chat]: 29,
     },
   },
 };
 
 type ReadingTheme = "paper" | "white" | "dark" | "eye";
 
-const READING_THEMES: ReadingTheme[] = ["paper", "white", "dark", "eye"];
+const READING_THEMES: ReadingTheme[] = ["paper", "dark", "white", "eye"];
 
 const readPanelLayout = (key: string, fallback: Record<string, number>): Record<string, number> => {
   try {

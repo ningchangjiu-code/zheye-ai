@@ -67,7 +67,9 @@
     "openWrittenFile": "'{{title}}' 열기",
     "loadEarlierMessages": "이전 대화 불러오기",
     "loadingEarlierMessages": "이전 대화 불러오는 중…",
-    "projectContext": "프로젝트 컨텍스트"
+    "projectContext": "프로젝트 컨텍스트",
+    "noConversations": "아직 대화가 없습니다",
+    "sessionListFailed": "대화를 불러오지 못했습니다"
   },
   "input": {
     "placeholder": "다음에 무엇을 쓰거나 수정할까요…",
@@ -587,7 +589,17 @@
     "doneHint": "이전 대화 내용이 요약되었어요. 이제 AI는 이 요약과 프로젝트 파일을 기준으로 작업해요.",
     "summaryLabel": "AI가 현재 참고 중인 요약"
   },
-  "contextInspector": {"title":"다음 응답에 사용할 프로젝트 컨텍스트","description":"다음 대화에서 참고할 작품 자료입니다.","selected":"{{total}}개 중 {{count}}개","tokens":"약 {{count}} tokens","searchLabel":"프로젝트 컨텍스트 검색","searchPlaceholder":"인물, 장, 설정 검색","search":"검색","loading":"컨텍스트를 불러오는 중…","empty":"작품 자료를 찾지 못했습니다","loadFailed":"프로젝트 컨텍스트를 불러오지 못했습니다","retry":"다시 시도"}
+  "contextInspector": {
+    "title": "다음 응답에 사용할 프로젝트 컨텍스트",
+    "description": "다음 대화에서 참고할 작품 자료입니다.",
+    "selected": "{{total}}개 중 {{count}}개",
+    "tokens": "약 {{count}} tokens",
+    "searchLabel": "프로젝트 컨텍스트 검색",
+    "searchPlaceholder": "인물, 장, 설정 검색",
+    "search": "검색",
+    "loading": "컨텍스트를 불러오는 중…",
+    "empty": "작품 자료를 찾지 못했습니다",
+    "loadFailed": "프로젝트 컨텍스트를 불러오지 못했습니다",
+    "retry": "다시 시도"
+  }
 }
-
-

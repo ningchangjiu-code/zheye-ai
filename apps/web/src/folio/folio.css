@@ -1,14 +1,71 @@
-.fy-app{
- --bg-primary:45 25% 97%;--bg-rail:45 25% 96%;--bg-canvas:45 38% 99%;--bg-secondary:45 33% 98%;--bg-tertiary:50 15% 91%;--bg-card:45 27% 98%;
- --text-primary:158 13% 17%;--text-secondary:145 6% 39%;--border-color:48 12% 83%;--separator-color:48 12% 87%;
- --chat-user-pill-bg:144 18% 92%;--chat-user-pill-border:144 12% 86%;
- --font-body:"Songti SC","Noto Serif CJK SC","Source Han Serif SC","STSong","SimSun",serif;
- --font-display:var(--font-body);--fy-ground:hsl(var(--bg-rail));--fy-ink:#315c50;--fy-mark:#b9512e;
- color:hsl(var(--text-primary));background:hsl(var(--bg-canvas))
+.fy-app {
+  --bg-primary: 40 12% 95%;
+  --bg-rail: 40 12% 96%;
+  --bg-canvas: 42 35% 99%;
+  --bg-secondary: 42 24% 98%;
+  --bg-tertiary: 38 10% 92%;
+  --bg-card: 0 0% 100%;
+  --text-primary: 28 8% 16%;
+  --text-secondary: 28 5% 42%;
+  --border-color: 34 10% 83%;
+  --separator-color: 34 9% 88%;
+  --accent-primary: 18 34% 42%;
+  --accent-dark: 18 34% 34%;
+  --accent-light: 18 34% 53%;
+  --user-message-bg: 34 20% 91%;
+  --chat-user-pill-bg: 38 16% 93%;
+  --chat-user-pill-border: 35 12% 87%;
+  --font-body: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "STSong", "SimSun", serif;
+  --font-display: var(--font-body);
+  --fy-ground: hsl(var(--bg-rail));
+  --fy-ink: #76503f;
+  --fy-mark: #9b6146;
+  color: hsl(var(--text-primary));
+  background: hsl(var(--bg-canvas));
 }
-.dark .fy-app{
- --bg-primary:164 9% 12%;--bg-rail:156 9% 12%;--bg-canvas:154 8% 15%;--bg-secondary:164 8% 17%;--bg-tertiary:145 6% 21%;--bg-card:150 7% 16%;--chat-user-pill-bg:157 14% 21%;--chat-user-pill-border:154 8% 27%;
- --text-primary:38 24% 87%;--text-secondary:50 8% 69%;--border-color:140 4% 27%;--separator-color:140 4% 24%;--fy-ink:#abd4c1;--fy-mark:#e68f6c;
+
+.dark .fy-app,
+.fy-app[data-reading-theme="dark"] {
+  --bg-primary: 28 7% 12%;
+  --bg-rail: 28 7% 10%;
+  --bg-canvas: 30 7% 14%;
+  --bg-secondary: 30 7% 16%;
+  --bg-tertiary: 30 6% 20%;
+  --bg-card: 30 7% 15%;
+  --text-primary: 38 18% 89%;
+  --text-secondary: 34 7% 68%;
+  --border-color: 30 5% 27%;
+  --separator-color: 30 5% 23%;
+  --accent-primary: 20 42% 65%;
+  --accent-dark: 20 42% 57%;
+  --accent-light: 20 42% 73%;
+  --user-message-bg: 28 10% 22%;
+  --chat-user-pill-bg: 28 9% 21%;
+  --chat-user-pill-border: 28 7% 27%;
+  --fy-ink: #d7a28e;
+  --fy-mark: #c8876b;
+}
+
+.fy-app[data-reading-theme="white"] {
+  --bg-primary: 0 0% 97%;
+  --bg-rail: 0 0% 98%;
+  --bg-canvas: 0 0% 100%;
+  --bg-secondary: 0 0% 100%;
+  --bg-tertiary: 0 0% 95%;
+  --bg-card: 0 0% 100%;
+}
+
+.fy-app[data-reading-theme="eye"] {
+  --bg-primary: 48 12% 92%;
+  --bg-rail: 48 12% 93%;
+  --bg-canvas: 48 18% 96%;
+  --bg-secondary: 48 16% 95%;
+  --bg-tertiary: 45 10% 89%;
+  --bg-card: 48 18% 96%;
+  --text-primary: 35 10% 20%;
+  --text-secondary: 33 6% 43%;
+  --border-color: 42 9% 80%;
+  --separator-color: 42 8% 85%;
 }
 .fy-logo{display:inline-flex;align-items:center;gap:9px;white-space:nowrap;color:var(--fy-ink,currentColor);font:700 20px/1 "Songti SC","Noto Serif CJK SC",SimSun,serif;letter-spacing:.13em}
 .fy-mark{width:28px;height:28px}
@@ -23,13 +80,11 @@
 .fy-app[data-chat=off][data-files=on] #workbench-editor,.fy-app[data-files=off][data-chat=on] #workbench-editor{flex-grow:72!important}
 .fy-title,.fy-copy{width:100%;margin-inline:auto;max-width:842px;padding-inline:clamp(24px,4vw,76px)}
 .fy-title{padding-block:clamp(38px,7vh,94px) 16px}
-.fy-title:before{content:"";width:26px;height:3px;display:block;background:var(--fy-mark);margin-bottom:19px}
 .fy-app .fy-title input{font:700 clamp(24px,2vw,32px)/1.55 var(--font-display);letter-spacing:.045em;text-overflow:ellipsis}
 .fy-copy{padding-top:10px;font-size:clamp(17px,1.3vw,20px)}
 .fy-app .fy-copy .editor-content{font-family:var(--font-body);line-height:2.03;letter-spacing:.032em;caret-color:var(--fy-ink)}
 .fy-app ::selection{background:hsl(var(--accent-primary)/.18)}
-.fy-app .fy-landscape{pointer-events:none;display:block;color:var(--fy-ink);flex:none;max-height:135px;width:100%;align-self:center}
-#workbench-sidebar .fy-landscape{max-height:min(16vh,140px);opacity:.78}
+.fy-app .fy-landscape{display:none}
 #workbench-sidebar [role=treeitem]{min-height:38px;border-radius:6px;font-size:14px}
 #workbench-sidebar [role=treeitem][aria-selected=true]{background:hsl(var(--accent-primary)/.1);color:hsl(var(--accent-primary));font-weight:600}
 #workbench-sidebar [role=tablist]{height:54px}
@@ -38,7 +93,6 @@
 #workbench-sidebar [role=tab] span{font-size:13px;font-weight:500}
 #workbench-sidebar [data-testid=file-search-input]{background:hsl(var(--bg-canvas)/.6);border-radius:8px;min-height:36px}
 #workbench-chat [data-testid=chat-panel-header-title] span:first-child{font-weight:600}
-#workbench-chat [data-testid=chat-panel-header-title]:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--fy-mark);flex:none;margin-right:5px}
 #workbench-chat [data-testid=chat-input]{line-height:1.7}
 #workbench-chat [data-testid=message-list] .prose{font-family:inherit;line-height:1.85}
 .fy-start{--fy-ground:hsl(var(--bg-canvas));max-width:358px}
@@ -50,8 +104,8 @@
 .fy-start>[data-testid=empty-state-ask-ai]{min-height:46px;margin-bottom:12px}
 .fy-start>.grid{margin-bottom:12px}
 @media(min-width:1024px){.fy-app>header{height:60px;padding-inline:22px}.fy-app [data-testid=chat-panel-header-title]{height:53px}}
-@media(max-width:1023px){.fy-title,.fy-copy{padding-inline:20px}.fy-tools{gap:0;margin-right:4px;padding-right:4px}.fy-tools button{min-width:30px;padding:0 5px}.fy-title{padding-block:28px 10px}.fy-title:before{margin-bottom:10px}}
-@media(max-height:650px){#workbench-sidebar .fy-landscape{display:none}.fy-start .fy-landscape{max-height:72px;margin-bottom:12px}.fy-title{padding-block:14px 0}.fy-title:before{display:none}}
+@media(max-width:1023px){.fy-title,.fy-copy{padding-inline:20px}.fy-tools{gap:0;margin-right:4px;padding-right:4px}.fy-tools button{min-width:30px;padding:0 5px}.fy-title{padding-block:28px 10px}}
+@media(max-height:650px){.fy-title{padding-block:14px 0}}
 .fy-app:has(.fy-start) #workbench-sidebar .fy-landscape{display:none}
 .fy-app[data-focus=true]>header>.fy-tools{border:0;margin:0;padding:0}
 .fy-app[data-focus=true]>header>.fy-tools+div{display:none}

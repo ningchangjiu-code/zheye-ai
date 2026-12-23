@@ -14,6 +14,7 @@ interface ChatInputAccessoriesProps {
   isFillLayout: boolean;
   isMobile: boolean;
   onRemoveMaterial: (id: string) => void;
+  onOpenMaterial: (id: string, title: string) => void;
   onRemoveQuote: (id: string) => void;
   onRemoveSkill: (id: string) => void;
   showSuggestionRow: boolean;
@@ -44,6 +45,7 @@ export const ChatInputAccessories: React.FC<ChatInputAccessoriesProps> = ({
   isFillLayout,
   isMobile,
   onRemoveMaterial,
+  onOpenMaterial,
   onRemoveQuote,
   onRemoveSkill,
   showSuggestionRow,
@@ -83,6 +85,7 @@ export const ChatInputAccessories: React.FC<ChatInputAccessoriesProps> = ({
         isFillLayout={isFillLayout}
         isMobile={isMobile}
         onRemoveMaterial={onRemoveMaterial}
+        onOpenMaterial={onOpenMaterial}
         onRemoveQuote={onRemoveQuote}
         onRemoveSkill={onRemoveSkill}
       />

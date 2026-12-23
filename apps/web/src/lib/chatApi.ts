@@ -129,6 +129,13 @@ export interface GetRecentMessagesOptions {
   afterId?: string;
   /** Whether to include full historical thinking bodies (defaults to false for lazy expand) */
   includeThinking?: boolean;
+  /** Read a historical session instead of the project's active session. */
+  sessionId?: string;
+}
+
+export interface ChatSessionListResponse {
+  sessions: ChatSession[];
+  has_more: boolean;
 }
 
 /** Response returned by GET /api/v1/chat/messages/{id}/thinking. */
@@ -181,9 +188,34 @@ export async function getRecentMessages(
   if (opts.afterId) {
     params.set("after_id", opts.afterId);
   }
+  const historyPath = opts.sessionId
+    ? `/api/v1/chat/session/${projectId}/history/${encodeURIComponent(opts.sessionId)}/recent`
+    : `/api/v1/chat/session/${projectId}/recent`;
   return api.get<ChatMessage[]>(
-    `/api/v1/chat/session/${projectId}/recent?${params}`,
+    `${historyPath}?${params}`,
     opts.signal ? { signal: opts.signal } : undefined,
+  );
+}
+
+export async function getSessionRecentMessages(
+  projectId: string,
+  sessionId: string,
+  limit: number = 50,
+  options: Omit<GetRecentMessagesOptions, "sessionId"> = {},
+): Promise<ChatMessage[]> {
+  return getRecentMessages(projectId, limit, { ...options, sessionId });
+}
+
+export async function getChatSessions(
+  projectId: string,
+  limit = 50,
+  offset = 0,
+  signal?: AbortSignal,
+): Promise<ChatSessionListResponse> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return api.get<ChatSessionListResponse>(
+    `/api/v1/chat/session/${projectId}/list?${params}`,
+    signal ? { signal } : undefined,
   );
 }
 
@@ -250,6 +282,8 @@ export async function submitMessageFeedback(
 
 export const chatApi = {
   getRecentMessages,
+  getSessionRecentMessages,
+  getChatSessions,
   getMessageThinking,
   createNewSession,
   submitMessageFeedback,

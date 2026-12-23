@@ -28,7 +28,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Sparkles } from "lucide-react";
 import { useProject } from "../contexts/ProjectContext";
 import { useAuth } from "../contexts/AuthContext";
-import { useFirstWork, needsStaticFirstWorkGuidance } from "../hooks/useFirstWork";
 import { firstWorkQueryKey } from "../lib/firstWorkApi";
 import { useMobileLayout } from "../contexts/MobileLayoutContext";
 import { useMaterialAttachment } from "../contexts/MaterialAttachmentContext";
@@ -49,9 +48,6 @@ import { flushOpenEditor } from "../lib/editorSaveTracker";
 import type { AgentRequest, FileType, SSEWorkflowStoppedData } from "../types";
 import { logger } from "../lib/logger";
 import { fileApi } from "../lib/api";
-import { NextStepCard } from "./NextStepCard";
-import { StarterCards } from "./StarterCards";
-import { duplicatesNextStep } from "../lib/nextStep";
 import { UndoBlockedContext, UndoneEditsContext } from "../lib/undoneEdits";
 import { ApiError } from "../lib/apiClient";
 import { toast } from "../lib/toast";
@@ -95,7 +91,6 @@ import {
   keepUnsavedFile,
   SSE_DISCONNECT_RECONCILE_DELAY_MS,
 } from "./chat/chatHistoryHelpers";
-import { useChatSuggestionsController } from "./chat/useChatSuggestionsController";
 import {
   CHAT_INPUT_PANEL_MAX_HEIGHT_PX,
   useChatScrollAndResize,
@@ -106,7 +101,6 @@ import {
 } from "./chat/useChatQuotaAndStops";
 import { useChatUndoAndRestore } from "./chat/useChatUndoAndRestore";
 import {
-  useChatStartersAndNextStepEffects,
   useProjectProgressState,
 } from "./chat/useChatStartersAndNextStep";
 import { useChatHistory } from "./chat/useChatHistory";
@@ -155,7 +149,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     currentProjectId,
     currentProject,
     selectedItem,
-    fileTreeVersion,
     triggerFileTreeRefresh,
     triggerEditorRefresh,
     setAiEditingFileId,
@@ -173,9 +166,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const userId = user?.id ?? null;
-  const firstWork = useFirstWork(userId);
-  const staticFirstWork = needsStaticFirstWorkGuidance(firstWork.data, currentProjectId);
-  const { isMobile, activePanel, chatFocusRequest, switchToEditor, focusChatInput } =
+  const { isMobile, activePanel, chatFocusRequest, switchToEditor } =
     useMobileLayout();
   const { attachedFileIds, attachedLibraryMaterials, clearMaterials } = useMaterialAttachment();
   const { quotes, clearQuotes } = useTextQuote();
@@ -337,8 +328,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     invalidateQuota,
     roundQuotaBaselineRef,
     roundLifetimeBaselineRef,
-    reportQuotaBlockedSend,
-    setShowQuotaUpgradeModal,
     setUserStop,
   } = quotaState;
 
@@ -353,22 +342,16 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     getStreamCallbacks,
   } = useChatStreaming();
 
-  const suggestions = useChatSuggestionsController({
-    currentProjectId,
-    currentProjectIdRef,
-    userId,
-    queryClient,
-    messagesRef,
-  });
-  const {
-    requestInitialSuggestions,
-    schedulePostTurnSuggestions,
-    invalidateInFlightSuggestions,
-    resetSuggestionsForNewRound,
-    clearSuggestionsForUnfinishedRound,
-    setAiSuggestions,
-    setSuggestionDisplayState,
-  } = suggestions;
+  // Natural chat starts with an empty composer and no suggestion cards or extra
+  // background model calls. Keep stable no-op callbacks for existing recovery flows.
+  const invalidateInFlightSuggestions = useCallback(() => {}, []);
+  const resetSuggestionsForNewRound = useCallback(() => {}, []);
+  const clearSuggestionsForUnfinishedRound = useCallback((_projectId: string | null, _clearCache: boolean) => {}, []);
+  const setAiSuggestions = useCallback((_suggestions: string[] | ((previous: string[]) => string[])) => {}, []);
+  const setSuggestionDisplayState = useCallback((
+    _state: "loading" | "ready" | "fallback" | ((previous: "loading" | "ready" | "fallback") => "loading" | "ready" | "fallback"),
+  ) => {}, []);
+  const requestInitialSuggestions = useCallback(async (_projectId: string, _messages: Message[]) => {}, []);
 
   const progressState = useProjectProgressState(currentProjectIdRef);
   const {
@@ -645,7 +628,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         clearSuggestionsForUnfinishedRound(currentProjectId, endedUnfinished);
         return;
       }
-      schedulePostTurnSuggestions(currentProjectId);
     },
     [
       clearSuggestionsForUnfinishedRound,
@@ -656,7 +638,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       invalidateQuota,
       queryClient,
       refreshNextStep,
-      schedulePostTurnSuggestions,
       setUserStop,
       streamCallbacks,
       userId,
@@ -768,7 +749,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         endedInError: false,
         endedIncomplete: false,
       };
-      suggestions.invalidateInFlightSuggestions();
+      invalidateInFlightSuggestions();
       proseCounterRef.current.reset();
       bodyWriteRef.current.reset();
       stopRequestedProjectRef.current = null;
@@ -803,7 +784,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       const concludedBackgroundRun = backgroundConclusionRef.current;
       backgroundConclusionRef.current = null;
       roundProgressRef.current.endedInError = true;
-      suggestions.invalidateInFlightSuggestions();
+      invalidateInFlightSuggestions();
       streamCallbacks.onError(message, code, retryableFlag);
       quotaState.invalidateQuota();
       if (
@@ -1170,13 +1151,11 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         setSuggestionDisplayState("ready");
         return;
       }
-      await requestInitialSuggestions(currentProjectId, loadedMessages);
     })();
   }, [
     currentProjectId,
     lastLoadedProjectRef,
     loadChatHistory,
-    requestInitialSuggestions,
     invalidateInFlightSuggestions,
     refreshNextStep,
     resetProgressForProject,
@@ -1391,13 +1370,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         return false;
       }
 
-      if (quotaNotes.aiSendBlocked) {
-        if (!keepComposer) saveDraft(message);
-        reportQuotaBlockedSend(false);
-        setShowQuotaUpgradeModal(true);
-        return false;
-      }
-
       if (!keepComposer) clearDraft();
       const sentFileIds = keepComposer ? [] : attachedFileIds;
       const sentLibraryMaterials = keepComposer ? [] : attachedLibraryMaterials;
@@ -1414,6 +1386,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
 
       const request: Omit<AgentRequest, "project_id"> = {
         message,
+        session_id: currentAgentSessionIdRef.current ?? undefined,
         selected_text: undefined,
         selected_skill_ids:
           selectedSkillIds && selectedSkillIds.length > 0 ? selectedSkillIds : undefined,
@@ -1458,15 +1431,12 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       creatingSessionRef,
       currentProjectId,
       isStreaming,
-      quotaNotes.aiSendBlocked,
       quotes,
-      reportQuotaBlockedSend,
       saveDraft,
       selectedItem?.id,
       selectedItem?.title,
       selectedItem?.type,
       sessionRecoveryBlockedRef,
-      setShowQuotaUpgradeModal,
       starterProjectIdRef,
       startRound,
     ],
@@ -1507,12 +1477,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       toast.info(t("editor:naturalPolishBusy"));
       return;
     }
-    if (quotaNotes.aiSendBlocked) {
-      reportQuotaBlockedSend(false);
-      setShowQuotaUpgradeModal(true);
-      return;
-    }
-
     const title = pendingAgentUiAction.fileTitle?.trim();
     const hasSelection = Boolean(pendingAgentUiAction.selectedText?.trim());
     const userMessage = pendingAgentUiAction.action === "selection_prompt"
@@ -1554,11 +1518,64 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     isStreaming,
     creatingSessionRef,
     sessionRecoveryBlockedRef,
-    quotaNotes.aiSendBlocked,
-    reportQuotaBlockedSend,
-    setShowQuotaUpgradeModal,
     t,
     startRound,
+  ]);
+
+  useEffect(() => {
+    const openSession = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        projectId?: string;
+        sessionId?: string;
+        title?: string;
+      }>).detail;
+      if (
+        detail?.projectId !== currentProjectId ||
+        !detail.sessionId ||
+        !currentProjectId ||
+        isStreaming ||
+        isThinking ||
+        newChatPending
+      ) {
+        if (detail?.projectId === currentProjectId && (isStreaming || isThinking || newChatPending)) {
+          toast.info(t("chat:panel.waitBeforeSwitch", { defaultValue: "当前对话正在生成，完成后再切换。" }));
+        }
+        return;
+      }
+
+      cancelPendingDisconnectReconcile();
+      clearMaterials();
+      clearQuotes();
+      resetPendingContextClears();
+      clearStreamItems();
+      reset();
+      scroll.resetScrollState();
+      quotaState.setQuotaRefund(null);
+      quotaState.setUserStop(null);
+      void history.loadChatHistory(currentProjectId, false, {
+        id: detail.sessionId,
+        title: detail.title ?? "",
+      });
+    };
+
+    window.addEventListener("folio:open-session", openSession);
+    return () => window.removeEventListener("folio:open-session", openSession);
+  }, [
+    cancelPendingDisconnectReconcile,
+    clearMaterials,
+    clearQuotes,
+    clearStreamItems,
+    currentProjectId,
+    history.loadChatHistory,
+    isStreaming,
+    isThinking,
+    newChatPending,
+    quotaState.setQuotaRefund,
+    quotaState.setUserStop,
+    reset,
+    resetPendingContextClears,
+    scroll.resetScrollState,
+    t,
   ]);
 
   const resendLastRound = useCallback(() => {
@@ -1709,40 +1726,12 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     [saveDraft, t],
   );
 
-  const starters = useChatStartersAndNextStepEffects({
-    currentProjectId,
-    currentProjectIdRef,
-    currentProjectType: currentProject?.project_type,
-    fileTreeVersion,
-    messages,
-    isLoadingHistory: history.isLoadingHistory,
-    isStreaming,
-    isThinking,
-    error,
-    aiSendBlocked: quotaNotes.aiSendBlocked,
-    newChatPending,
-    isCreatingSession: history.isCreatingSession,
-    sessionRecoveryError: history.sessionRecoveryError,
-    resendAfterStop: quotaNotes.resendAfterStop,
-    lastRetryEntry: hasLastRetryForProject ? lastRetryMeta?.entry : undefined,
-    chatFocusRequest,
-    focusChatInput,
-    draft,
-    saveDraft,
-    handleSendMessage,
-    creatingSessionRef: history.creatingSessionRef,
-    newChatAfterStopRef,
-    sessionRecoveryBlockedRef: history.sessionRecoveryBlockedRef,
-    sendLockRef,
-    progressState,
-  });
-
   const handleNewSession = () => {
     cancelPendingDisconnectReconcile();
     return history.runNewSession({
       projectId: currentProjectId,
       setStarterProjectId: progressState.setStarterProjectId,
-      resetSuggestionsForNewRound: suggestions.resetSuggestionsForNewRound,
+      resetSuggestionsForNewRound,
       resetPendingContextClears,
       resetScrollState: scroll.resetScrollState,
       clearStreamItems,
@@ -1752,7 +1741,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         quotaState.setQuotaRefund(null);
         quotaState.setUserStop(null);
       },
-      requestInitialSuggestions: suggestions.requestInitialSuggestions,
+      requestInitialSuggestions,
     });
   };
 
@@ -1885,7 +1874,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden chat-message-feed-fade"
           data-testid="message-list"
         >
-          <div className={`pt-3.5 pb-6 ${isMobile ? "px-3" : "px-4"}`}>
+          <div className={`mx-auto w-full max-w-[52rem] pt-6 pb-8 ${isMobile ? "px-3" : "px-5 md:px-8"}`}>
             {history.sessionRecoveryError === currentProjectId && (
               <SessionRecoveryAlert
                 isLoadingHistory={history.isLoadingHistory}
@@ -1904,37 +1893,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
               !isThinking &&
               !(error && retryable) &&
               history.sessionRecoveryError !== currentProjectId ? (
-              starters.showStarterCards ? (
-                <StarterCards
-                  highlighted={starters.starterHighlighted}
-                  projectType={currentProject?.project_type}
-                  remainingToday={
-                    quotaState.showDailyCount && quotaState.aiMessageQuota
-                      ? Math.max(0, quotaState.aiMessageQuota.limit - quotaState.aiMessageQuota.used)
-                      : null
-                  }
-                  onSend={starters.handleStarterSend}
-                  onEdit={starters.handleStarterEdit}
-                  hasManuscript={starters.starterHasManuscript}
-                  onSendManuscript={starters.handleStarterManuscriptSend}
-                />
-              ) : starters.starterCardsDue ? (
-                <div data-testid="starter-pending" className="h-[200px]" />
-              ) : (
-                <div className="h-[200px] flex flex-col items-center justify-center text-[hsl(var(--text-secondary))]">
-                  <Sparkles size={48} className="mb-4 opacity-30" />
-                  <p className={`text-center ${isMobile ? "text-xs mb-1.5 px-2" : "text-sm mb-2"}`}>
-                    {t("chat:panel.welcome")}
-                  </p>
-                  <p
-                    className={`text-[hsl(var(--text-secondary))] text-center ${
-                      isMobile ? "text-xs px-4" : "text-xs"
-                    }`}
-                  >
-                    {t("chat:panel.suggestions")}
-                  </p>
-                </div>
-              )
+              <div className="min-h-[18vh]" data-testid="chat-empty-conversation" />
             ) : (
               <div className="motion-content-reveal">
                 {history.hasMoreHistory && !history.isLoadingHistory && messages.length > 0 && (
@@ -1951,7 +1910,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
                       messages={messages}
                       streamRenderItems={streamRenderItems}
                       onIterationAssistAction={handleIterationAssistAction}
-                      nextStepsBlocked={quotaNotes.aiSendBlocked}
+                      nextStepsBlocked={false}
                       onUndo={undo.handleUndo}
                       onRestoreDeletion={undo.handleRestoreDeletion}
                       onOpenFile={
@@ -1962,7 +1921,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
                       onOpenAIMemory={currentProjectId ? openWritingAgreements : undefined}
                       onSubmitFeedback={history.handleSubmitFeedback}
                       feedbackPendingMessageId={history.feedbackPendingMessageId}
-                      showDailyCount={quotaState.showDailyCount}
+                      showDailyCount={false}
                       onReturnSteeringToInput={returnSteeringToInput}
                       scrollContainerRef={scroll.messagesScrollContainerRef}
                     />
@@ -2044,7 +2003,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       </div>
 
       {/* Input panel (resizable on desktop, fixed on mobile) */}
-      <div
+        <div
         ref={scroll.inputPanelRef}
         data-testid="chat-input-panel"
         className={`shrink-0 flex flex-col overflow-hidden ${
@@ -2078,30 +2037,10 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         )}
 
         <div
-          className={
-            isMobile
-              ? "px-2 py-2"
-              : `px-3 py-2 ${scroll.inputPanelHeight !== null ? "flex-1 min-h-0" : ""}`
-          }
+          className={`mx-auto w-full max-w-[52rem] ${isMobile ? "px-2 py-2" : `px-3 py-2 ${scroll.inputPanelHeight !== null ? "flex-1 min-h-0" : ""}`}`}
         >
-          {starters.showNextStep && progressState.frameworkReadyProjectId && (
-            <NextStepCard
-              projectType={currentProject?.project_type}
-              onStart={(message) => {
-                const readyProjectId = progressState.frameworkReadyProjectId!;
-                trackEvent("ai_next_step_clicked", { project_id: readyProjectId });
-                progressState.frameworkReadyRef.current = null;
-                progressState.setFrameworkReadyProjectId(null);
-                void handleSendMessage(message, undefined, { entry: "next_step" });
-              }}
-              onDismiss={() => {
-                const readyProjectId = progressState.frameworkReadyProjectId!;
-                trackEvent("ai_next_step_dismissed", { project_id: readyProjectId });
-                progressState.nextStepDismissal.dismiss(readyProjectId);
-              }}
-            />
-          )}
           <MessageInput
+            projectId={currentProjectId}
             focusRequest={!isMobile || activePanel === "chat" ? chatFocusRequest : 0}
             onSend={handleSendMessage}
             refusedSend={refusedSend}
@@ -2114,37 +2053,18 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
               history.isCreatingSession ||
               history.sessionRecoveryError === currentProjectId
             }
-            onBlockedSend={
-              quotaNotes.aiSendBlocked
-                ? () => {
-                    quotaState.reportQuotaBlockedSend(false);
-                    // Quota failures remain a neutral send state. Subscription prompts are not part of the writing surface.
-                  }
-                : undefined
-            }
+            onBlockedSend={undefined}
             onCancel={isStreaming || newChatPending ? handleCancel : undefined}
             isStopping={isStopping || newChatPending}
             onSteer={handleSteer}
             canSteer={isStreaming && !!sessionId}
-            placeholder={
-              isStreaming || isThinking || newChatPending
-                ? t("chat:input.placeholderWhileProcessing")
-                : quotaNotes.aiSendBlocked
-                  ? t("chat:input.placeholderQuotaExhausted")
-                  : undefined
-            }
-            aiSuggestions={suggestions.aiSuggestions}
-            hideSuggestion={starters.showNextStep ? duplicatesNextStep : undefined}
-            hideSuggestions={quotaNotes.aiSendBlocked && !isStreaming && !isThinking}
-            suggestionDisplayState={
-              staticFirstWork || !firstWork.isSuccess ? "ready" : suggestions.suggestionDisplayState
-            }
-            onRefreshSuggestions={suggestions.refreshSuggestionsNow}
-            isRefreshingSuggestions={suggestions.isRefreshingSuggestions}
+            placeholder={isStreaming || isThinking || newChatPending ? t("chat:input.placeholderWhileProcessing") : undefined}
+            hideSuggestions
             layout={!isMobile && scroll.inputPanelHeight !== null ? "fill" : "auto"}
             matchedSkills={matchedSkills}
             externalDraft={draft}
             onDraftChange={saveDraft}
+            onOpenFile={handleOpenFile}
           />
         </div>
       </div>

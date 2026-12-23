@@ -203,7 +203,7 @@ describe('DashboardProjects', () => {
     mockRefreshProjects.mockResolvedValue(undefined)
   })
 
-  it.each(['desktop', 'tablet', 'mobile'])('anchors project metadata to the card bottom on %s', (viewport) => {
+  it.each(['desktop', 'tablet', 'mobile'])('keeps project activity near its title on %s', (viewport) => {
     isMobile = viewport === 'mobile'
     isTablet = viewport === 'tablet'
     mockProjects = ['', 'Short description', 'A longer description that wraps across multiple lines. '.repeat(8)].map(
@@ -227,9 +227,8 @@ describe('DashboardProjects', () => {
 
       expect(card).toHaveClass('flex', 'flex-col')
       expect(content).toHaveClass('flex', 'flex-1', 'flex-col')
-      expect(header).toHaveTextContent('Novel')
-      // One bottom-anchored footer holds the progress and relative time row.
-      expect(footer).toHaveClass('mt-auto')
+      expect(header).not.toHaveTextContent('Novel')
+      expect(footer).toHaveClass('pt-2')
       expect(footer).toHaveAttribute('data-testid', 'project-card-footer')
       expect(meta).toHaveClass('flex', 'items-center', 'justify-between')
       expect(meta?.children).toHaveLength(2)
@@ -260,18 +259,14 @@ describe('DashboardProjects', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('filters projects by search and type and navigates to the selected project', () => {
+  it('searches by project name without asking the author to filter by format', () => {
     render(<DashboardProjects />)
 
     fireEvent.change(screen.getByLabelText('Project search'), { target: { value: 'script' } })
     expect(screen.getByText('Script Beta')).toBeInTheDocument()
     expect(screen.queryByText('Novel Alpha')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Novel' }))
-    expect(screen.getByText('No matching projects')).toBeInTheDocument()
-
     fireEvent.change(screen.getByLabelText('Project search'), { target: { value: '' } })
-    fireEvent.click(screen.getByRole('button', { name: 'All' }))
     fireEvent.click(screen.getByRole('button', { name: /Open project Novel Alpha/ }))
     expect(mockNavigate).toHaveBeenCalledWith('/project/project-1')
   })
@@ -345,7 +340,7 @@ describe('DashboardProjects', () => {
     })
   })
 
-  it('renders mobile delete actions and falls back unknown project types to the novel label', () => {
+  it('renders mobile delete actions without displaying a project format label', () => {
     isMobile = true
     mockProjects = [
       {
@@ -359,11 +354,11 @@ describe('DashboardProjects', () => {
 
     render(<DashboardProjects />)
 
-    expect(screen.getAllByText('Novel').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Novel')).not.toBeInTheDocument()
     expect(screen.getByTitle('Delete project')).toBeInTheDocument()
   })
 
-  it('hides search/filter controls when there are no projects and offers one-click filter reset on empty search', () => {
+  it('hides search when there are no projects and offers one-click search reset', () => {
     mockProjects = []
     const { rerender } = render(<DashboardProjects />)
 

@@ -104,7 +104,7 @@ describe('Wave 2 Chat cursor pagination, lazy thinking, trimming & content-visib
       });
     });
 
-    expect(getRecentSpy).toHaveBeenNthCalledWith(2, 'proj-1', 51, { beforeId: 'msg-51' });
+    expect(getRecentSpy).toHaveBeenNthCalledWith(2, 'proj-1', 51, { beforeId: 'msg-51', sessionId: 'sess-1' });
     expect(messagesRef.current.map((m) => m.backendMessageId)).toEqual([
       'msg-49',
       'msg-50',
@@ -169,7 +169,7 @@ describe('Wave 2 Chat cursor pagination, lazy thinking, trimming & content-visib
     });
 
     expect(reconciled).toBe(true);
-    expect(getRecentSpy).toHaveBeenNthCalledWith(2, 'proj-1', 50, { afterId: 'msg-2' });
+    expect(getRecentSpy).toHaveBeenNthCalledWith(2, 'proj-1', 50, { afterId: 'msg-2', sessionId: 'sess-1' });
     expect(messagesRef.current.map((m) => m.backendMessageId)).toEqual([
       'msg-1',
       'msg-2',

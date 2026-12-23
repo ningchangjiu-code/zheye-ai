@@ -27,6 +27,108 @@ async def _login_headers(client: AsyncClient, db_session, username: str) -> dict
 
 
 @pytest.mark.integration
+async def test_model_connection_round_trip_and_model_list_request_uses_saved_key(
+    client: AsyncClient, db_session, monkeypatch
+):
+    from models import UserPreference
+    from services.features import model_preference_service
+
+    headers = await _login_headers(client, db_session, "model_connection_user")
+    monkeypatch.setenv("MODEL_CREDENTIALS_ENCRYPTION_KEY", "k" * 40)
+
+    saved = await client.put(
+        "/api/auth/me/model-connection",
+        headers=headers,
+        json={
+            "provider": "writer-gateway",
+            "base_url": "https://models.example/v1",
+            "model": "writer-default",
+            "api_key": "secret-model-key-123",
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.json()["model"] == "writer-default"
+    assert saved.json()["api_key_hint"] != "secret-model-key-123"
+
+    preference = db_session.exec(select(UserPreference)).one()
+    assert preference.model_api_key_ciphertext != "secret-model-key-123"
+    assert model_preference_service.decrypt_api_key(preference.model_api_key_ciphertext) == "secret-model-key-123"
+
+    class FakeModels:
+        async def list(self):
+            return type("Response", (), {"data": [type("Model", (), {"id": "model-a"})(), type("Model", (), {"id": "model-a"})(), type("Model", (), {"id": "model-b"})()]})()
+
+    class FakeClient:
+        instances = []
+
+        def __init__(self, *, base_url, api_key, **_kwargs):
+            self.base_url = base_url
+            self.api_key = api_key
+            self.models = FakeModels()
+            self.closed = False
+            self.instances.append(self)
+
+        async def close(self):
+            self.closed = True
+
+    monkeypatch.setattr("api.auth.AsyncOpenAI", FakeClient)
+    response = await client.post(
+        "/api/auth/me/model-connection/models",
+        headers=headers,
+        json={"base_url": "https://models.example/v1"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"models": ["model-a", "model-b"]}
+    assert FakeClient.instances[-1].api_key == "secret-model-key-123"
+    assert FakeClient.instances[-1].closed is True
+
+    changed_endpoint = {"base_url": "https://other.example/v1"}
+    check = await client.post(
+        "/api/auth/me/model-connection/models", headers=headers, json=changed_endpoint
+    )
+    assert check.status_code == 422
+    assert len(FakeClient.instances) == 1
+    update = await client.put(
+        "/api/auth/me/model-connection",
+        headers=headers,
+        json={**changed_endpoint, "provider": "other", "model": "writer-default"},
+    )
+    assert update.status_code == 422
+
+    monkeypatch.setattr(
+        "api.auth.AsyncOpenAI",
+        lambda **_kwargs: type(
+            "RejectedClient",
+            (),
+            {
+                "models": type(
+                    "RejectedModels",
+                    (),
+                    {"list": AsyncMock(side_effect=RuntimeError("upstream body contains secret-model-key-123"))},
+                )(),
+                "close": AsyncMock(),
+            },
+        )(),
+    )
+    rejected = await client.post(
+        "/api/auth/me/model-connection/models",
+        headers=headers,
+        json={"base_url": "https://models.example/v1"},
+    )
+    assert rejected.status_code == 502
+    assert "secret-model-key-123" not in rejected.text
+
+
+@pytest.mark.integration
+async def test_model_connection_model_listing_requires_authentication(client: AsyncClient):
+    response = await client.post(
+        "/api/auth/me/model-connection/models",
+        json={"base_url": "https://models.example/v1", "api_key": "secret"},
+    )
+    assert response.status_code == 401
+
+
+@pytest.mark.integration
 async def test_language_follows_the_account_across_devices(client: AsyncClient, db_session):
     headers = await _login_headers(client, db_session, "pref_user")
 
