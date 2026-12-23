@@ -1959,7 +1959,7 @@ describe('MessageList', () => {
       expect(screen.getByText('第三章大纲正文内容')).toBeInTheDocument()
 
       // Expanded body uses a flat top divider inside the single outer card (no nested bordered card)
-      const card = attachedButton.parentElement as HTMLElement
+      const card = attachedButton.closest('[data-testid="context-item-card"]') as HTMLElement
       expect(card.querySelectorAll('.border-t').length).toBe(1)
       expect(card.querySelector('.rounded-lg.border')).toBeNull()
     })

@@ -83,6 +83,7 @@ export const SimpleEditor = ({
   recoveredDraft,
   onNaturalPolish,
   onSelectionPrompt,
+  onDiscussFile,
   onSaveAnnotation,
   onDeleteAnnotation,
   autoFocusTitle = false,
@@ -140,6 +141,8 @@ export const SimpleEditor = ({
       if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("folio:editor-content", { detail: { fileId, content: displayContent, title } }));
     };
     emit();
+    window.addEventListener("folio:request-preview", emit);
+    return () => window.removeEventListener("folio:request-preview", emit);
   }, [fileId, displayContent, title]);
 
   useEffect(() => {
@@ -150,6 +153,18 @@ export const SimpleEditor = ({
     window.addEventListener("folio:open-history", handleOpenHistory);
     return () => window.removeEventListener("folio:open-history", handleOpenHistory);
   }, [fileId]);
+
+  useEffect(() => {
+    if (isReviewMode) return;
+    const showPreview = () => setPreviewOpen(true);
+    const toggleSettings = () => setSettingsOpen((open) => !open);
+    window.addEventListener("folio:preview", showPreview);
+    window.addEventListener("folio:settings", toggleSettings);
+    return () => {
+      window.removeEventListener("folio:preview", showPreview);
+      window.removeEventListener("folio:settings", toggleSettings);
+    };
+  }, [isReviewMode]);
 
   const focusEditorBody = useCallback(() => {
     textareaRef.current?.focus();
@@ -282,8 +297,14 @@ export const SimpleEditor = ({
 
   const updatePreferences = useCallback((next: EditorPreferences) => {
     setPreferences(next);
-    writeEditorPreferences(projectId, next);
-  }, [projectId]);
+    if (projectId && !writeEditorPreferences(projectId, next)) {
+      toast.error(english ? "Could not save typography settings" : "排版设置无法保存到浏览器");
+    }
+  }, [projectId, english]);
+
+  useEffect(() => {
+    adjustTextareaHeight(true);
+  }, [adjustTextareaHeight, preferences]);
 
   const stopReadAloud = useCallback(() => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
@@ -317,8 +338,10 @@ export const SimpleEditor = ({
     recognition.continuous = true;
     recognition.interimResults = false;
     recognition.onresult = (event: unknown) => {
-      const resultEvent = event as { results?: ArrayLike<{ 0?: { transcript?: string } }> };
-      const transcript = Array.from(resultEvent.results ?? []).map((item) => item[0]?.transcript ?? "").join("").trim();
+      if (recognitionRef.current !== recognition || latestFileIdRef.current !== fileId) return;
+      const resultEvent = event as { resultIndex?: number; results?: ArrayLike<{ 0?: { transcript?: string } }> };
+      const transcript = Array.from(resultEvent.results ?? []).slice(resultEvent.resultIndex ?? 0)
+        .map((item) => item[0]?.transcript ?? "").join("").trim();
       if (!transcript) return;
       const current = textareaRef.current?.value ?? latestContentRef.current;
       const next = `${current}${current && !/[\\s\\n]$/.test(current) ? " " : ""}${transcript}`;
@@ -328,11 +351,22 @@ export const SimpleEditor = ({
     recognition.onend = () => setDictating(false);
     recognition.onerror = () => setDictating(false);
     recognitionRef.current = recognition;
-    recognition.start();
-    setDictating(true);
-  }, [adjustTextareaHeight, dictating, english, latestContentRef, markContentChanged]);
+    try {
+      recognition.start();
+      setDictating(true);
+    } catch {
+      recognitionRef.current = null;
+      toast.error(english ? "Could not start dictation" : "听写启动失败，请检查麦克风权限");
+    }
+  }, [adjustTextareaHeight, dictating, english, latestContentRef, markContentChanged, latestFileIdRef, fileId]);
 
-  useEffect(() => () => { recognitionRef.current?.abort(); stopReadAloud(); }, [stopReadAloud]);
+  useEffect(() => () => {
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    recognition?.abort();
+    setDictating(false);
+    stopReadAloud();
+  }, [fileId, readOnly, isStreaming, stopReadAloud]);
 
   const currentSelection = useCallback(() => {
     const textarea = textareaRef.current;
@@ -380,13 +414,13 @@ export const SimpleEditor = ({
   }, [english, onDeleteAnnotation]);
 
   const replaceText = useCallback((find: string, replacement: string, all: boolean) => {
-    if (!find) return;
+    if (!find || isStreaming || readOnly || isReviewMode) return;
     const current = textareaRef.current?.value ?? latestContentRef.current;
     if (!current.includes(find)) return;
-    const next = all ? current.split(find).join(replacement) : current.replace(find, replacement);
+    const next = all ? current.split(find).join(replacement) : current.replace(find, () => replacement);
     markContentChanged(next);
-    adjustTextareaHeight(false, next);
-  }, [adjustTextareaHeight, latestContentRef, markContentChanged]);
+    setFindMatchCount(next.split(find).length - 1);
+  }, [latestContentRef, markContentChanged, isStreaming, readOnly, isReviewMode]);
 
   const updateFindMatches = useCallback((find: string) => {
     if (!find) { setFindMatchCount(0); return; }
@@ -411,7 +445,14 @@ export const SimpleEditor = ({
 
   // Handle keyboard shortcuts
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape" && (settingsOpen || annotationsOpen)) {
+      e.preventDefault();
+      setSettingsOpen(false);
+      setAnnotationsOpen(false);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       void handleSave();
       return;
@@ -455,6 +496,7 @@ export const SimpleEditor = ({
         if (text) {
           const displayTitle = fileTitle || title;
           addQuote(text, fileId, displayTitle);
+          window.dispatchEvent(new Event("folio:chat"));
         }
       }
       return;
@@ -497,9 +539,22 @@ export const SimpleEditor = ({
     void handleSave();
   }, [handleSave]);
 
+  const discussFile = async () => {
+    if (!fileId || !onDiscussFile) return;
+    const saved = !dirtyRef.current || (
+      !suppressRecoveredAutoSaveRef.current && await handleSaveRef.current() === "saved"
+    );
+    if (!isMountedRef.current || fileId !== latestFileIdRef.current) return;
+    if (!saved || dirtyRef.current) {
+      toast.info(english ? "Save your changes before attaching this file." : "请先保存当前修改，再引用这份资料。");
+      return;
+    }
+    onDiscussFile();
+  };
+
   return (
     <div
-      className="relative flex flex-col h-full bg-[hsl(var(--bg-canvas))]"
+      className="fy-editor relative flex flex-col h-full bg-[hsl(var(--bg-canvas))]"
       onKeyDown={handleKeyDown}
     >
       {/* Diff Review Toolbar - shown when in review mode */}
@@ -520,7 +575,10 @@ export const SimpleEditor = ({
       />
 
       <div
-        className="fy-manuscript-stage"
+        className="fy-manuscript-stage flex-1 overflow-auto"
+        ref={contentAreaRef}
+        data-editor-scroll-container="true"
+        onScroll={handleContentScroll}
         data-paper-tone={preferences.paperTone}
         data-layout={preferences.layoutMode}
         data-font={preferences.fontFamily}
@@ -528,13 +586,24 @@ export const SimpleEditor = ({
           "--fy-page-width": `${preferences.contentWidth}px`,
           "--fy-page-margin-x": `${preferences.horizontalMargin}px`,
           "--fy-page-margin-y": `${preferences.verticalMargin}px`,
-          "--fy-manuscript-size": `${preferences.fontSize}px`,
+          "--fy-manuscript-size": `${preferences.fontSize * zoom}px`,
           "--fy-manuscript-leading": preferences.lineHeight,
           "--fy-manuscript-indent": `${preferences.firstLineIndent}em`,
-          "--fy-title-alignment": preferences.titleAlignment,
+          "--fy-title-alignment": fileType === "draft" || fileType === "script" ? preferences.titleAlignment : "left",
         } as React.CSSProperties}
       >
         <div className="fy-manuscript-paper">
+      {!isReviewMode && fileType && fileType !== "draft" && fileType !== "script" && (
+        <div className="fy-resource-kind flex items-center justify-between gap-2">
+          <span>{t(`common:fileTypes.${fileType}`, { defaultValue: t(`editor:resourceExplorer.typeNames.${fileType}`) })}</span>
+          {onDiscussFile && fileId && <button
+            type="button" data-testid="discuss-resource"
+            className="rounded-full border border-current px-3 py-1 text-sm hover:bg-[hsl(var(--accent-primary)/0.06)] disabled:opacity-50"
+            disabled={isStreaming || isSaving || isAiEditing}
+            onClick={() => void discussFile()}
+          >{english ? "Discuss with AI" : "和 AI 讨论"}</button>}
+        </div>
+      )}
 
       <EditorTitleBar
         fileId={fileId}
@@ -566,14 +635,7 @@ export const SimpleEditor = ({
           />
         </Suspense>
       ) : (
-        <div
-          ref={contentAreaRef}
-          data-editor-scroll-container="true"
-          className="flex-1 overflow-auto"
-          onScroll={handleContentScroll}
-          style={{ overflowAnchor: "none" }}
-          {...bindPinchZoom()}
-        >
+        <div {...bindPinchZoom()}>
           <div className="fy-copy px-4 sm:px-6 py-4">
             {!hasNonWhitespace(content) && !readOnly && !isStreaming && emptyHint && (
               <EditorEmptyHint renderHint={emptyHint} onFocusEditor={focusEditorBody} />
@@ -600,7 +662,7 @@ export const SimpleEditor = ({
                   isStreaming && !displayContent ? "" : t("editor:placeholder.contentPlaceholder")
                 }
                 className={`editor-content block font-[family-name:var(--font-body)] w-full overflow-y-hidden bg-transparent text-[hsl(var(--text-primary))] placeholder-[hsl(var(--text-secondary))] outline-none border-none resize-none leading-relaxed text-base ${isStreaming ? "cursor-default" : ""}`}
-                style={{ minHeight: `${SIMPLE_EDITOR_MIN_HEIGHT_PX}px`, fontSize: `${zoom}em` }}
+                style={{ minHeight: `${SIMPLE_EDITOR_MIN_HEIGHT_PX}px` }}
               />
               {/* Calm editorial waiting state before the first streamed character arrives */}
               {isStreaming && !displayContent && <EditorStreamingCanvasWaiting />}
@@ -632,7 +694,7 @@ export const SimpleEditor = ({
           readAloud={readAloud}
           dictating={dictating}
           disabled={readOnly || isStreaming}
-          onToggleFocus={() => window.dispatchEvent(new CustomEvent("folio:toggle-focus"))}
+          onToggleFocus={isMobile ? undefined : () => window.dispatchEvent(new CustomEvent("folio:toggle-focus"))}
           onOpenPreview={() => setPreviewOpen(true)}
           onToggleDictation={toggleDictation}
           onToggleReadAloud={toggleReadAloud}
@@ -678,6 +740,7 @@ export const SimpleEditor = ({
         onClose={() => setPreviewOpen(false)}
       />
       <EditorAnnotationDialog
+        key={annotationDialogOpen ? "editing" : "closed"}
         open={annotationDialogOpen}
         english={english}
         quote={annotationQuote}

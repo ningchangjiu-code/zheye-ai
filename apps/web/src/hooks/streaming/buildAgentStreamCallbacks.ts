@@ -9,7 +9,7 @@
  */
 
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import type { streamAgentRequest } from "../../lib/agentApi";
+import type { streamAgentRequest, StreamDoneData } from "../../lib/agentApi";
 import { isUnexpectedStreamDisconnect } from "../../lib/streamDisconnect";
 import type { AgentStreamState } from "../../types";
 import { buildCompletionMeta } from "./completionMeta";
@@ -96,6 +96,7 @@ export interface BuildAgentStreamCallbacksParams {
   deferUnexpectedDisconnect: (surface: () => void) => boolean;
   sessionIdRef: MutableRefObject<string | null>;
   activeStreamSessionIdRef: MutableRefObject<string | null>;
+  onModelUsage?: (data: StreamDoneData) => void;
   onCompleteCalledRef: MutableRefObject<boolean>;
   setSessionId: Dispatch<SetStateAction<string | null>>;
   setState: Dispatch<SetStateAction<AgentStreamState>>;
@@ -139,6 +140,7 @@ export function buildAgentStreamCallbacks({
   sessionIdRef,
   activeStreamSessionIdRef,
   onCompleteCalledRef,
+  onModelUsage,
   setSessionId,
   setState,
   segments,
@@ -341,6 +343,7 @@ export function buildAgentStreamCallbacks({
 
     onDone: (data) => {
       if (isStaleEvent()) return;
+      onModelUsage?.(data);
       runInFlightRef.current = false;
       try {
         segments.flushPendingContent();

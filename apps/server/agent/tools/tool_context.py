@@ -973,6 +973,8 @@ class AgentRequestContext:
     ui_action: str | None = None
     language: str | None = None
     preferred_provider: str | None = None
+    chat_attachment_ids: tuple[str, ...] = ()
+    chat_images: list[str] = dataclasses.field(default_factory=list, repr=False)
     inflight_tool_writes: list[tuple[str, Any]] | None = None
     pending_empty_file_state: _PendingEmptyFileState = dataclasses.field(
         default_factory=_PendingEmptyFileState

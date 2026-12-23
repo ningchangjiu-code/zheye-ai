@@ -3851,7 +3851,7 @@ describe("ChatPanel starter cards in a work's first chat", () => {
 
     await waitFor(() => {
       expect(vi.mocked(getRecentMessages)).toHaveBeenCalledTimes(1)
-      expect(vi.mocked(getRecentMessages)).toHaveBeenCalledWith('project-1', 51, { beforeId: 'boot-msg-1' })
+      expect(vi.mocked(getRecentMessages)).toHaveBeenCalledWith('project-1', 51, { beforeId: 'boot-msg-1', sessionId: 'session-boot' })
     })
     await waitFor(() => {
       const lastProps = mockMessageList.mock.calls.at(-1)?.[0] as { messages?: Array<{ id: string }> }
@@ -3960,7 +3960,7 @@ describe("ChatPanel starter cards in a work's first chat", () => {
     fireEvent.click(loadEarlierBtn)
 
     await waitFor(() => {
-      expect(vi.mocked(getRecentMessages)).toHaveBeenCalledWith('project-1', 51, { beforeId: 'boot-msg-1' })
+      expect(vi.mocked(getRecentMessages)).toHaveBeenCalledWith('project-1', 51, { beforeId: 'boot-msg-1', sessionId: 'session-boot' })
     })
 
     // User sends a new message while Load earlier messages is still in flight; startRound runs

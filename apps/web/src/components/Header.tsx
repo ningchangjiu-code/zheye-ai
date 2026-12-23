@@ -35,6 +35,7 @@ import { useProject } from "../contexts/ProjectContext";
 import { useIsMobile } from "../hooks/useMediaQuery";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useExport } from "../hooks/useExport";
+import { flushOpenEditor } from "../lib/editorSaveTracker";
 import { handleApiError } from "../lib/errorHandler";
 import { toast } from "../lib/toast";
 import { logger } from "../lib/logger";
@@ -91,7 +92,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", onCycleTheme}) => {
   const navigate = useNavigate();
   const { t, i18n } = useTranslation(['editor', 'common', 'dashboard', 'home']);
-  const { currentProjectId, currentProject } = useProject();
+  const { currentProjectId, currentProject, selectedItem } = useProject();
   // A screenplay project's text is its scripts (the file tree says 剧本): the export entry says so too.
   // Only the wording differs; what is exported is the same.
   const isScreenplay = currentProject?.project_type === 'screenplay';
@@ -121,6 +122,11 @@ export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", on
   const handleExport = async (closeMobileMenu = false) => {
     if (!currentProjectId) return;
     try {
+      const flushed = await flushOpenEditor();
+      if (flushed && !flushed.saved) {
+        toast.error(t("editor:saveStaleWrite"));
+        return;
+      }
       await exportDrafts();
       toast.success(isScreenplay
         ? t('editor:header.exportScriptSuccess')
@@ -200,7 +206,10 @@ export const Header: React.FC<HeaderProps> = ({folio, readingTheme = "paper", on
         </div>
 
         {/* Right: Actions - Desktop */}
-        {folio && !isMobile && <FolioTools state={folio} en={i18n?.language?.startsWith("en")} readingTheme={readingTheme} onCycleTheme={onCycleTheme}/>} 
+        {folio && !isMobile && (
+          <FolioTools state={folio} en={i18n?.language?.startsWith("en")} readingTheme={readingTheme}
+            onCycleTheme={onCycleTheme} hasDocument={Boolean(selectedItem && selectedItem.type !== "folder")} />
+        )}
         <div className="hidden md:flex items-center gap-1">
           {/* Project actions */}
           {currentProjectId && (

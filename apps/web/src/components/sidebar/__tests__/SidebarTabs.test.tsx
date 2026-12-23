@@ -29,6 +29,10 @@ vi.mock('../../../stores/sidebarStore', () => ({
   }),
 }));
 
+vi.mock('../../../contexts/ProjectContext', () => ({
+  useProject: () => ({ currentProject: { name: '书稿' } }),
+}));
+
 describe('SidebarTabs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -38,6 +42,7 @@ describe('SidebarTabs', () => {
 
   it('offers directory, resources and conversations as workspace views', () => {
     render(<SidebarTabs />);
+    expect(screen.getByText('书稿')).toBeVisible();
 
     expect(screen.getByRole('tab', { name: '目录' })).toHaveAttribute('aria-selected', 'true');
     const resources = screen.getByRole('tab', { name: '资料' });

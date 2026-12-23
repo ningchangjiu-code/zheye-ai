@@ -261,6 +261,8 @@ export interface RemovedPlaceholderFile {
  * 写进了正文的文件不为空时还带 written_files（与刷新后 stop_outcome.written_files 同一份）。
  */
 export interface StreamDoneData {
+  prompt_tokens?: number;
+  served_model?: string;
   assistant_message_id?: string;
   created_at?: string;
   session_id?: string;
@@ -589,8 +591,10 @@ export function streamAgentRequest(
         )
           ? (error as { error_code: string }).error_code
           : "HTTP_ERROR";
+        const validationReason = errorCode === "ERR_VALIDATION_ERROR" && typeof error.error_detail === "string"
+          ? error.error_detail : undefined;
         callbacks.onError?.(
-          toUserErrorMessage(errorMessage),
+          toUserErrorMessage(validationReason || errorMessage),
           errorCode,
           // 这些拒绝都发生在开始运行之前，之后可能恢复（比如换了网络）：可以手动重试（这里从不自动重发）。
           MANUALLY_RETRYABLE_REFUSALS.has(errorCode),

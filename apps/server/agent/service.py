@@ -35,7 +35,7 @@ from utils.logger import get_logger, log_with_context
 
 from .constants import should_offload_session_work
 from .context import ContextAssembler, get_context_assembler
-from .core import llm_failover
+from .core import llm_failover, llm_providers
 from .core.account_run_limit import AccountRunSlot
 from .core.author_facing_text import (
     compaction_status_text,
@@ -58,7 +58,6 @@ from .core.events import (
     skill_matched_event,
     thinking_event,
 )
-from .core import llm_providers
 from .core.llm_providers import primary_model_name
 from .core.locale_routing import LLM_PROVIDER_ROUTE_METADATA_KEY, resolve_session_provider_route
 from .core.message_manager import (
@@ -522,6 +521,7 @@ def _collect_saved_write_summary(
 
 def first_message_hint(project_type: str | None, force_en: bool) -> str:
     """Keep only a category-independent first-turn reminder for legacy entry points."""
+    del project_type
     if force_en:
         return (
             "This is the author's first message in this project. Respond to the current request directly; "
@@ -1126,7 +1126,10 @@ class AgentService:
 
     def _prepare_loop_turn_sync(self, **kwargs: Any) -> tuple[LoopHistory, LoopTurnContext, list[dict[str, Any]], str]:
         with create_session() as sync_session:
-            return self._prepare_loop_turn(sync_session, **kwargs)
+            prepared = self._prepare_loop_turn(sync_session, **kwargs)
+            if (kwargs.get("metadata") or {}).get("chat_attachment_ids"):
+                sync_session.commit()
+            return prepared
 
     async def process_stream(
         self,
@@ -1143,67 +1146,50 @@ class AgentService:
         run_report: dict[str, Any] | None = None,
         run_outcome: RunOutcome | None = None,
         account_run_slot: AccountRunSlot | None = None,
+        selected_provider: llm_providers.ModelProvider | None = None,
     ) -> AsyncGenerator[str, None]:
-        """Stream one turn using the author's saved model connection when present."""
-        token = None
-        if user_id:
-            try:
-                from models import UserPreference
-                from services.features.model_preference_service import decrypt_api_key
+        """Stream the provider selected by the authenticated request."""
+        if selected_provider is None and user_id:
+            from models import UserPreference
+            from services.features.model_preference_service import resolve_selection
 
-                preference = session.get(UserPreference, user_id)
-                api_key = decrypt_api_key(
-                    preference.model_api_key_ciphertext if preference else None
-                )
-                requested_model = metadata.get("model") if isinstance(metadata, dict) else None
-                model_name = preference.model_name if preference else None
-                if isinstance(requested_model, str):
-                    requested_model = requested_model.strip()
-                    if 0 < len(requested_model) <= 200:
-                        model_name = requested_model
-                if (
-                    preference
-                    and api_key
-                    and preference.model_provider
-                    and model_name
-                    and preference.model_base_url
-                ):
-                    token = llm_providers.set_request_provider(
-                        llm_providers.user_model_provider(
-                            provider=preference.model_provider,
-                            model=model_name,
-                            base_url=preference.model_base_url,
-                            api_key=api_key,
-                        )
-                    )
-            except Exception as exc:  # noqa: BLE001 - account settings must fail open to deployment configuration
-                log_with_context(
-                    logger,
-                    30,
-                    "Could not load account model connection; using deployment provider",
-                    user_id=user_id,
-                    error_type=type(exc).__name__,
-                )
+            preference = session.get(UserPreference, user_id)
+            selected_provider = resolve_selection(preference, metadata, session_id=session_id)
+        stream = self._process_stream(
+            project_id=project_id,
+            user_id=user_id,
+            message=message,
+            session=session,
+            session_id=session_id,
+            selected_text=selected_text,
+            metadata=metadata,
+            language=language,
+            selected_skill_ids=selected_skill_ids,
+            ui_action=ui_action,
+            run_report=run_report,
+            run_outcome=run_outcome,
+            account_run_slot=account_run_slot,
+        )
+        # The route primes the first frame, then SSEStreamPump takes over in a
+        # different Task. ContextVar tokens must never straddle that boundary.
         try:
-            async for event in self._process_stream(
-                project_id=project_id,
-                user_id=user_id,
-                message=message,
-                session=session,
-                session_id=session_id,
-                selected_text=selected_text,
-                metadata=metadata,
-                language=language,
-                selected_skill_ids=selected_skill_ids,
-                ui_action=ui_action,
-                run_report=run_report,
-                run_outcome=run_outcome,
-                account_run_slot=account_run_slot,
-            ):
+            while True:
+                token = llm_providers.set_request_provider(selected_provider)
+                try:
+                    event = await anext(stream)
+                except StopAsyncIteration:
+                    return
+                finally:
+                    llm_providers.reset_request_provider(token)
                 yield event
         finally:
-            if token is not None:
+            token = llm_providers.set_request_provider(selected_provider)
+            try:
+                await stream.aclose()
+            finally:
                 llm_providers.reset_request_provider(token)
+                if selected_provider and selected_provider.user_owned:
+                    await selected_provider.close_account_client()
 
     async def _process_stream(
         self,
@@ -1387,6 +1373,10 @@ class AgentService:
                 meta[LLM_PROVIDER_ROUTE_METADATA_KEY] = session_provider_route
             return meta
 
+        from services.chat_session_service import replay_references
+
+        user_references = replay_references(metadata, selected_text=selected_text, skill_ids=selected_skill_ids)
+
         def _loop_user_row_metadata() -> dict[str, Any] | None:
             """这一轮没有 assistant 行时，压缩点 / 没压缩成的记录写在作者那条消息上（history 两处都读）。"""
             record = {
@@ -1397,6 +1387,8 @@ class AgentService:
                 )
                 if value is not None
             }
+            if user_references:
+                record["references"] = user_references
             return record or None
 
         display_text_run_type: str | None = None
@@ -1782,6 +1774,7 @@ class AgentService:
                 project_id=project_id,
                 user_id=user_id,
             )
+            recovery_manager.user_references = user_references
             with create_session() as recovery_session:
                 return recovery_manager._save_messages_with_session(
                     recovery_session,
@@ -1921,6 +1914,8 @@ class AgentService:
                 loop_history, loop_turn, selected_skills, system_prompt = self._prepare_loop_turn(
                     session, **loop_kwargs
                 )
+            if loop_turn.chat_upload_names:
+                user_references["chat_upload_names"] = loop_turn.chat_upload_names
             sse_context_items = project_sse_context_items(loop_turn.items)
             if sse_context_items:
                 yield context_event(items=sse_context_items, token_count=0).to_sse()
@@ -1986,6 +1981,7 @@ class AgentService:
                         ),
                     }
             message_manager = MessageManager(project_id=project_id, user_id=user_id)
+            message_manager.user_references = user_references
 
             yield thinking_event(
                 stream_status_text(lang, "thinking")
@@ -2024,6 +2020,8 @@ class AgentService:
                 create_session_func=create_session,
                 language=language,
                 preferred_provider=preferred_provider,
+                chat_attachment_ids=loop_turn.chat_attachment_ids,
+                chat_images=loop_turn.chat_images,
                 # 作者原话标识应用内对话并提供上下文，不授予删除、整份覆盖或改名权限。
                 author_message=message,
                 author_steering=consumed_steering,
@@ -2335,6 +2333,7 @@ class AgentService:
                             100_000,
                             AGENT_LOOP_RUN_HISTORY_MAX_TOKENS - turn_extra_tokens - cold_fixed_tokens,
                         )
+                        history_max_tokens = llm_providers.context_limit(history_max_tokens, 0.40)
                         if effective_history_provider_tokens(loop_history, run_history) > history_max_tokens:
                             from agent.runtime.guards.intra_run_trimmer import IntraRunToolOutputTrimmer
 
@@ -2694,7 +2693,9 @@ class AgentService:
                         and not request_failed
                         and not stream_cancelled
                     ):
-                        if not assistant_message_id:
+                        if loop_turn.chat_images:
+                            wire_prefix_skip_reason = "image_attachment"
+                        elif not assistant_message_id:
                             wire_prefix_skip_reason = "no_assistant_message"
                         elif run_outcome is not None and run_outcome.stop_kind:
                             wire_prefix_skip_reason = "stop_kind"
@@ -2881,6 +2882,8 @@ class AgentService:
                             file_mutated=pending_done_payload.get("file_mutated") is True,
                             unconsumed_steering=_unconsumed_steering() or None,
                             created_at=assistant_created_at_iso,
+                            served_model=run_meter.last_served_model,
+                            prompt_tokens=run_meter.last_prompt_tokens,
                         ).to_sse()
                 finally:
                     request_context.clear()

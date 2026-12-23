@@ -197,6 +197,8 @@ def done_event(
     unwritten_files: list[dict[str, Any]] | None = None,
     unconsumed_steering: list[dict[str, str]] | None = None,
     created_at: str | None = None,
+    served_model: str | None = None,
+    prompt_tokens: int | None = None,
 ) -> StreamEvent:
     """Create a done event.
 
@@ -209,6 +211,10 @@ def done_event(
         "session_id": session_id,
     }
     # 只有提供这些可选回执时才带字段，其余 done 帧保持原样。
+    if served_model:
+        data["served_model"] = served_model
+    if prompt_tokens:
+        data["prompt_tokens"] = prompt_tokens
     if created_at is not None:
         data["created_at"] = created_at
     if stop_reason is not None:

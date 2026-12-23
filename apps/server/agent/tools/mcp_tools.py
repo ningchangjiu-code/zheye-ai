@@ -2289,6 +2289,15 @@ def _read_files_sync(
             )
 
             rows = result if isinstance(result, list) else []
+            attachment_ids = set()
+            if req_ctx.chat_attachment_ids:
+                from services.chat_attachments import attachment_file_rows
+
+                attached = attachment_file_rows(session, req_ctx, ids=requested_ids)
+                attachment_ids = {row.id for row in attached}
+                rows.extend(dict(row._mapping) for row in attached)
+                order = {fid: index for index, fid in enumerate(requested_ids)}
+                rows.sort(key=lambda row: order.get(row.get("id"), len(order)))
             returned_ids = {str(row.get("id") or "") for row in rows if isinstance(row, dict)}
             missing_ids = [fid for fid in requested_ids if fid not in returned_ids]
             if not rows:
@@ -2388,11 +2397,14 @@ def _read_files_sync(
                 )
             if len(_dumps_compact(payload)) <= TOOL_RESULT_MAX_CHARS:
                 for fid, raw_body, span in partial_snapshots:
+                    if fid in attachment_ids:
+                        continue
                     req_ctx.record_range_read_snapshot(
                         fid, raw_body, span=span, ticket=read_ticket
                     )
                 if full_rows:
-                    _note_file_read(full_rows, req_ctx, ticket=read_ticket, raw_contents=raw_contents)
+                    writable = [row for row in full_rows if row.get("file_type") != "attachment"]
+                    _note_file_read(writable, req_ctx, ticket=read_ticket, raw_contents=raw_contents)
             return _make_result(payload, tool_name=tool_name)
         except ContentRangeError as exc:
             return _make_structured_error(
@@ -2522,7 +2534,7 @@ def _search_files_matches_sync(
             max_ids=QUERY_MATCHES_MAX_FILES,
         )
         stmt = (
-            select(File.id, File.title, File.file_type, File.content)
+            select(File.id, File.title, File.file_type, File.content, File.file_metadata)
             .where(
                 File.project_id == project_id,
                 File.is_deleted.is_(False),
@@ -2546,6 +2558,10 @@ def _search_files_matches_sync(
             stmt = stmt.where(File.parent_id == parsed.parent_id)
 
         rows = session.exec(stmt).all()
+        if req_ctx.chat_attachment_ids and not parsed.file_types and parsed.parent_id is None:
+            from services.chat_attachments import attachment_file_rows
+
+            rows.extend(attachment_file_rows(session, req_ctx, ids=requested_ids, needle=needle))
     except Exception as exc:
         return _make_error(str(exc), tool_name=tool_name)
 
@@ -2596,6 +2612,13 @@ def _search_files_matches_sync(
             "match_count": body_match_count,
             "matches": file_matches,
         }
+        if raw_metadata := getattr(row, "file_metadata", None):
+            from agent.folio import status_marker
+            from agent.loop.turn_context import _decode_file_metadata
+
+            metadata = _decode_file_metadata(raw_metadata)
+            if status_marker(metadata):
+                entry["folio_status"] = metadata["folio_status"]
         if title_matched:
             entry["title_matched"] = True
         file_entries.append(entry)

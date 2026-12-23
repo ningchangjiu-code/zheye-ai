@@ -1,5 +1,7 @@
 {
   "panel": {
+    "conversation": "Conversation",
+    "waitBeforeSwitch": "Wait for the current response to finish before switching.",
     "title": "AI Assistant",
     "processing": "Processing",
     "loadingHistory": "Loading conversation…",
@@ -72,6 +74,16 @@
     "sessionListFailed": "Could not load conversations"
   },
   "input": {
+    "mentionEmpty": "No matching files.",
+    "mentionListLabel": "Project files",
+    "mentionLoadError": "Could not load files. Try again.",
+    "mentionLoading": "Loading project files",
+    "mentionSearchTitle": "Reference “{{query}}”",
+    "mentionTitle": "Reference a file or folder",
+    "openMaterial": "Open “{{title}}”",
+    "referenceAlreadyAdded": "Already referenced.",
+    "referenceCouldNotAdd": "Could not add this reference.",
+    "referenceLimit": "You can reference up to 5 items at once.",
     "placeholder": "Write down what is on your mind…",
     "placeholderWhileProcessing": "Writing… feel free to jot down your next thought",
     "placeholderQuotaExhausted": "Jot down your idea here to send later…",
@@ -89,6 +101,9 @@
     "attachedMaterials": "Referenced materials:",
     "quotedText": "Quoted text:",
     "addToContext": "Quote in chat",
+    "askSelection": "Discuss separately",
+    "addNote": "Note",
+    "highlight": "Highlight",
     "quoteAdded": "Quoted in chat",
     "remove": "Remove",
     "removeMaterial": "Remove material {{title}}",

@@ -50,7 +50,8 @@ import time
 import uuid
 from collections import OrderedDict
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import Any
 
 from openai import AsyncOpenAI, OpenAI, Timeout
@@ -212,7 +213,7 @@ class ModelProvider:
     slot: str
     kind: ProviderKind
     model: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     reasoning_effort: str | None
     # Safe credential identity for diagnostics. Never log ``api_key`` itself.
@@ -222,6 +223,45 @@ class ModelProvider:
     first_event_timeout_s: float = -1.0
     stream_idle_timeout_s: float = -1.0
     user_owned: bool = False
+    requested_effort: str | None = None
+    supports_vision: bool = False
+    supports_tools: bool = True
+    context_window: int | None = None
+
+    @cached_property
+    def account_client(self) -> AsyncOpenAI:
+        from services.features.model_transport import account_http_client
+
+        return AsyncOpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            http_client=account_http_client(self.base_url),
+            timeout=Timeout(self.kind.read_timeout_s(), connect=LLM_CLIENT_CONNECT_TIMEOUT_S),
+            max_retries=0,
+        )
+
+    async def close_account_client(self) -> None:
+        client = self.__dict__.pop("account_client", None)
+        if client:
+            await client.close()
+
+    def apply_account_options(self, call: dict[str, Any]) -> None:
+        """Avoid unsupported deployment defaults on Chat Completions gateways."""
+        if not self.user_owned:
+            return
+        call.pop("temperature", None)
+        call.pop("top_p", None)
+        if not self.supports_tools:
+            call.pop("tools", None)
+        if not self.kind.requires_tool_turn_reasoning:
+            for message in call.get("messages", []):
+                message.pop("reasoning_content", None)
+        requested_max = call.pop("max_tokens", None)
+        if requested_max and self.model in {"o3", "o4-mini", "gpt-5", "gpt-5-mini", "gpt-5-nano"}:
+            call["max_completion_tokens"] = min(requested_max, 100_000)
+        elif requested_max and self.model in {"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano"}:
+            call["max_tokens"] = min(requested_max, 16_384)
+
 
     def __post_init__(self) -> None:
         if self.first_event_timeout_s < 0:
@@ -239,6 +279,8 @@ class ModelProvider:
 
     def reasoning_effort_for(self, requested: str | None, *, thinking_enabled: bool = True) -> str | None:
         """The ``reasoning_effort`` to send, or None to send nothing."""
+        if self.user_owned or self.requested_effort:
+            return self.requested_effort
         if not thinking_enabled and not self.kind.can_disable_thinking:
             return next(e for e in _LOWEST_EFFORT_ORDER if e in self.kind.reasoning_efforts)
         if requested and requested in self.kind.reasoning_efforts:
@@ -248,7 +290,7 @@ class ModelProvider:
     def request_options(self, *, thinking_enabled: bool = True, reasoning_effort: str | None = None) -> dict[str, Any]:
         """Provider-specific Chat Completions kwargs for a reasoning preference."""
         if self.user_owned:
-            return {}
+            return {"reasoning_effort": self.requested_effort} if self.requested_effort else {}
         options: dict[str, Any] = {}
         if not thinking_enabled and self.kind.can_disable_thinking:
             options["extra_body"] = {"thinking": {"type": "disabled"}}
@@ -298,7 +340,24 @@ def request_provider_is_user_owned() -> bool:
     return bool(provider and provider.user_owned)
 
 
-def user_model_provider(*, provider: str, model: str, base_url: str, api_key: str) -> ModelProvider:
+def request_supports_vision() -> bool:
+    provider = _request_provider.get()
+    return bool(provider and provider.supports_vision)
+
+
+def context_limit(default: int, ratio: float) -> int:
+    provider = _request_provider.get()
+    if provider and provider.context_window:
+        return min(default, int(provider.context_window * ratio))
+    return default
+
+
+def user_model_provider(
+    *, provider: str, model: str, base_url: str, api_key: str,
+    supports_vision: bool = False, supports_tools: bool = True,
+    reasoning_effort: str | None = None, context_window: int | None = None,
+    connection_id: str = KEY_SLOT_PRIMARY,
+) -> ModelProvider:
     """Build an OpenAI-compatible user provider with conservative chat defaults."""
     provider_name = provider.strip().lower() or "custom"
     kind = replace(
@@ -308,7 +367,8 @@ def user_model_provider(*, provider: str, model: str, base_url: str, api_key: st
         base_url_env="",
         default_base_url=base_url,
         can_disable_thinking=True,
-        requires_tool_turn_reasoning=False,
+        requires_tool_turn_reasoning=model in {"deepseek-flash", "deepseek-reasoner"},
+        reasoning_efforts=frozenset({reasoning_effort} if reasoning_effort else ()),
         reasoning_effort_env=None,
         default_reasoning_effort=None,
         api_surface_env=None,
@@ -321,9 +381,13 @@ def user_model_provider(*, provider: str, model: str, base_url: str, api_key: st
         api_key=api_key,
         base_url=base_url.rstrip("/"),
         reasoning_effort=None,
-        key_slot=KEY_SLOT_PRIMARY,
+        key_slot=connection_id,
         api_surface=API_SURFACE_CHAT_COMPLETIONS,
         user_owned=True,
+        supports_vision=supports_vision,
+        supports_tools=supports_tools,
+        requested_effort=reasoning_effort,
+        context_window=context_window,
     )
 
 
@@ -788,6 +852,8 @@ def get_async_client(provider: ModelProvider) -> AsyncOpenAI:
     """
     from services.usage.model_call_guard import install_async_cost_guard
 
+    if provider.user_owned:
+        return install_async_cost_guard(provider.account_client)
     key = (provider.slot, provider.base_url, provider.api_key)
     loop = _running_loop()
     cached = _async_clients.get(key)

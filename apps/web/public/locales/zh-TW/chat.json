@@ -1,5 +1,7 @@
 {
   "panel": {
+    "conversation": "對話",
+    "waitBeforeSwitch": "請等待目前的回覆完成後再切換。",
     "title": "AI 創作助手",
     "processing": "處理中",
     "loadingHistory": "正在載入對話…",
@@ -72,6 +74,19 @@
     "sessionListFailed": "無法載入對話"
   },
   "input": {
+    "mentionEmpty": "找不到相符的資料。",
+    "mentionListLabel": "作品資料",
+    "mentionLoadError": "目錄讀取失敗，請重試。",
+    "mentionLoading": "正在讀取目錄",
+    "mentionSearchTitle": "引用「{{query}}」",
+    "mentionTitle": "引用作品中的檔案或資料夾",
+    "openMaterial": "開啟《{{title}}》",
+    "referenceAlreadyAdded": "已加入這份資料。",
+    "referenceCouldNotAdd": "無法加入這份資料。",
+    "referenceLimit": "一次最多引用 5 份資料。",
+    "askSelection": "獨立討論",
+    "addNote": "批註",
+    "highlight": "標示",
     "placeholder": "聊聊接下來怎麼寫，或讓 AI 幫你改稿…",
     "placeholderWhileProcessing": "正在寫作中，可先記下新想法…",
     "placeholderQuotaExhausted": "可先記下靈感，留在這裡稍後傳送…",

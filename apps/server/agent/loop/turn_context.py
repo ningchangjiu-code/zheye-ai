@@ -25,6 +25,7 @@ from agent.core.message_manager import (
     MessageManager,
     is_non_zh_language,
 )
+from agent.folio import status_marker
 from agent.loop.ui_actions import UIAction, build_ui_action_turn_section
 from utils.logger import get_logger, log_with_context
 from utils.text_metrics import count_words
@@ -149,6 +150,9 @@ class LoopTurnContext:
     # 不带范围、不带段落统计的 read_files 只返回简短说明（RepeatReadGuard）。温缓存去重成「与前文一致」
     # 指针的文件不算（前文那份可能是没有段落号的 read_files 结果），角色卡等不标注的文件也不算。
     marked_full_text_file_ids: set[str] = field(default_factory=set)
+    chat_attachment_ids: tuple[str, ...] = ()
+    chat_upload_names: dict[str, str] = field(default_factory=dict)
+    chat_images: list[str] = field(default_factory=list, repr=False)
 
 
 def build_loop_turn_context(
@@ -327,6 +331,16 @@ def build_loop_turn_context(
         deduped_any = True
 
     metadata_section = manager._build_metadata_section(metadata, force_en)
+    from services.chat_attachments import AttachmentContext, build_attachment_context
+
+    uploads = AttachmentContext()
+    if user_id and (chat_session_id or metadata.get("chat_attachment_ids")):
+        uploads = build_attachment_context(
+            session, project_id=project_id, user_id=user_id, metadata=metadata, session_id=chat_session_id
+        )
+        result.chat_attachment_ids = uploads.ids
+        result.chat_upload_names = uploads.names
+        result.chat_images = uploads.images
     selected_skill_section = selected_skill_lines
     ui_action_section = (
         build_ui_action_turn_section(
@@ -353,6 +367,8 @@ def build_loop_turn_context(
         if ae_block:
             assembled.extend(["", ae_block])
         assembled.extend(metadata_section)
+        if uploads.text:
+            assembled.extend(["", uploads.text])
         assembled.extend(selected_skill_section)
         assembled.extend(ui_action_section)
         assembled.append(TURN_CONTEXT_CLOSE)
@@ -404,7 +420,7 @@ def build_loop_turn_context(
             if file_id not in result.read_snapshots:
                 result.read_snapshots[file_id] = content
                 result.session_carried_snapshot_ids.add(file_id)
-    result.items = [item.to_dict() for item in items]
+    result.items = [item.to_dict() for item in items] + uploads.items
     return result
 
 
@@ -537,7 +553,7 @@ def _project_files_block(
             if isinstance(word_count, int)
             else ""
         )
-        line = f"- [{ftype}] {clean_title} (id={file_id}{wc_part})"
+        line = f"- [{ftype}] {clean_title} (id={file_id}{wc_part}){status_marker(meta)}"
         entries.append((sort_key, line))
 
     entries.sort(key=lambda item: item[0])
@@ -574,10 +590,11 @@ def _bound_turn_context_items(
     if not items:
         return items
     from agent.context.budget import TokenBudget
+    from agent.core.llm_providers import context_limit
     from agent.loop.history import estimate_provider_text_tokens
     from config.agent_runtime import AGENT_LOOP_TURN_CONTEXT_MAX_TOKENS
 
-    limit = AGENT_LOOP_TURN_CONTEXT_MAX_TOKENS if max_provider_tokens is None else max_provider_tokens
+    limit = context_limit(AGENT_LOOP_TURN_CONTEXT_MAX_TOKENS, 0.30) if max_provider_tokens is None else max_provider_tokens
     effective_limit = max(0, limit - max(0, int(reserved_provider_tokens or 0)))
     if effective_limit <= 0:
         return []

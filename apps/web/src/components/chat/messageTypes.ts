@@ -50,6 +50,8 @@ export type MessageStatusCard =
     };
 
 export interface Message {
+  references?: Record<string, unknown>;
+  steering?: boolean;
   /** Unique identifier for the message */
   id: string;
   /** Optional backend message ID used for feedback submission */
@@ -91,6 +93,12 @@ export interface Message {
  * Props for the MessageList component.
  */
 export interface MessageListProps {
+  onConversationAction?: (
+    action: 'edit' | 'retry' | 'through' | 'continue',
+    anchorId: string,
+    text?: string,
+  ) => Promise<boolean>;
+  actionsBusy?: boolean;
   /** Array of messages to display in the conversation */
   messages: Message[];
   /** Callback invoked when user requests to undo a file edit operation */
@@ -155,6 +163,9 @@ export interface MessageListRef {
  * Props passed to each message Row component.
  */
 export interface RowDataProps {
+  onConversationAction?: MessageListProps['onConversationAction'];
+  actionsBusy?: boolean;
+  replyAnchor?: string;
   message: Message;
   previousRole?: Message['role'];
   nextRole?: Message['role'];

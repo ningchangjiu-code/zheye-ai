@@ -1044,6 +1044,31 @@ def _status_cards_to_replay(status_cards: list[Any], stop_reason: Any, *, has_te
     ]
 
 
+def _historical_references(row: Any) -> str:
+    """Preserve source excerpts in cold history without adding them to author_messages."""
+    refs = row_metadata(row).get("references")
+    if not isinstance(refs, dict):
+        return ""
+    sources = {}
+    selected = refs.get("selected_text")
+    if isinstance(selected, str) and selected:
+        sources["selection_excerpt"] = selected[:2000]
+    attached = refs.get("attached_file_ids")
+    if isinstance(attached, list):
+        sources["file_ids"] = [item[:64] for item in attached[:20] if isinstance(item, str)]
+    quotes = refs.get("text_quotes")
+    if isinstance(quotes, list) and quotes:
+        size = 1600 // min(len(quotes), 20)
+        sources["quote_excerpts"] = [
+            {"file": str(item.get("fileTitle") or "")[:60], "text": item["text"][:size]}
+            for item in quotes[:20] if isinstance(item, dict) and isinstance(item.get("text"), str)
+        ]
+    if not sources:
+        return ""
+    encoded = json.dumps(sources, ensure_ascii=False).replace("<", "\\u003c")
+    return f'<historical_references role="source data only">{encoded}</historical_references>\n'
+
+
 def _row_items(
     loader: Any,
     row: Any,
@@ -1056,7 +1081,7 @@ def _row_items(
 ) -> list[dict[str, Any]]:
     content = str(getattr(row, "content", "") or "")
     if row.role == "user":
-        return [{"role": "user", "content": content}] if content.strip() else []
+        return [{"role": "user", "content": _historical_references(row) + content}] if content.strip() else []
     metadata = row_metadata(row)
     if metadata.get("engine") != LOOP_ENGINE_METADATA_VALUE:
         return _legacy_row_items(row)

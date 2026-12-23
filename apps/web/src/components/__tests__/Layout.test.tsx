@@ -41,6 +41,11 @@ vi.mock('../../contexts/MaterialAttachmentContext', () => ({
   MaterialAttachmentProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
 vi.mock('../Header', () => ({ Header: () => React.createElement('header', { 'data-testid': 'header' }, 'Header') }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'local' } }) }))
+vi.mock('../../contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light', setTheme: vi.fn() }) }))
+vi.mock('../sidebar/Sidebar', () => ({ Sidebar: () => null }))
+vi.mock('../MobileFileTree', () => ({ MobileFileTree: () => null }))
+vi.mock('../../folio/WritingStatusBar', () => ({ WritingStatusBar: () => null }))
 vi.mock('../BottomTabs', () => ({
   BottomTabs: ({ activeTab, onTabChange }: { activeTab: string; onTabChange: (tab: string) => void }) =>
     React.createElement(
@@ -103,6 +108,32 @@ describe('Layout', () => {
   })
 
   describe('Desktop & Tablet Layout', () => {
+    it('opens chat from a different right view and toggles editor focus once', () => {
+      renderWithRouter(<Layout middle={middlePanel} right={rightPanel} />)
+      fireEvent.click(screen.getByRole('tab', { name: '历史版本' }))
+      expect(screen.getByTestId('right-panel')).not.toBeVisible()
+      fireEvent(window, new Event('folio:chat'))
+      expect(screen.getByTestId('right-panel')).toBeVisible()
+      fireEvent(window, new Event('folio:toggle-focus'))
+      expect(screen.getByTestId('app-layout')).toHaveAttribute('data-focus', 'true')
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.getByTestId('app-layout')).toHaveAttribute('data-focus', 'false')
+    })
+
+    it('keeps the user’s split after returning from another screen size', () => {
+      localStorage.setItem('folio-panel-layout:local::desktop', JSON.stringify({
+        'workbench-sidebar': 22, 'workbench-editor': 43, 'workbench-chat': 35,
+      }))
+      mockIsMobile = true
+      const result = renderWithRouter(<Layout middle={middlePanel} right={rightPanel} />)
+      mockIsMobile = false
+      result.rerender(<Layout middle={middlePanel} right={rightPanel} />)
+      expect(mockSetGroupLayout).toHaveBeenLastCalledWith({
+        'workbench-sidebar': 22, 'workbench-editor': 43, 'workbench-chat': 35,
+      })
+      localStorage.removeItem('folio-panel-layout:local::desktop')
+    })
+
     it.each([
       { label: 'desktop', isTablet: false, defaultSizes: ['20%', '48%', '32%'], minSizes: ['180', '30%', '300'] },
       { label: 'tablet', isTablet: true, defaultSizes: ['25%', '40%', '35%'], minSizes: ['20%', '30%', '280'] },

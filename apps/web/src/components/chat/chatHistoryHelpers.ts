@@ -372,6 +372,9 @@ export const mapBackendHistoryMessages = (
     return {
       id: msg.id,
       backendMessageId: msg.id,
+        ...(msg.role === "user" && parsedMetadata?.kind === "steering" ? { steering: true } : {}),
+        ...(msg.role === "user" && parsedMetadata?.references && typeof parsedMetadata.references === "object"
+          ? { references: parsedMetadata.references as Record<string, unknown> } : {}),
       role: msg.role as "user" | "assistant",
       content: msg.content,
       timestamp: createdAt,

@@ -151,6 +151,19 @@ describe('SimpleEditor', () => {
     vi.useRealTimers();
   });
 
+  it('answers a newly opened preview with the current unsaved text and removes its listener', () => {
+    const result = render(<StatefulEditor />);
+    fireEvent.change(getBody(), { target: { value: '未保存的新正文' } });
+    const preview = vi.fn();
+    window.addEventListener('folio:editor-content', preview);
+    window.dispatchEvent(new Event('folio:request-preview'));
+    expect(preview.mock.calls[0][0].detail).toMatchObject({ fileId: 'file-1', content: '未保存的新正文' });
+    result.unmount();
+    window.dispatchEvent(new Event('folio:request-preview'));
+    expect(preview).toHaveBeenCalledTimes(1);
+    window.removeEventListener('folio:editor-content', preview);
+  });
+
   it('keeps save conflicts in the paragraph comparison', async () => {
     render(
       <SimpleEditor
@@ -305,6 +318,15 @@ describe('SimpleEditor', () => {
   });
 
   describe('Natural polish, footer & metadata', () => {
+    it('saves the edited character before attaching the file for discussion', async () => {
+      const calls: string[] = [];
+      const onSave = vi.fn(async () => { calls.push('save'); return SAVED_OK; });
+      render(<StatefulEditor fileType="character" onSave={onSave} onDiscussFile={() => calls.push('attach')} />);
+      fireEvent.change(getBody(), { target: { value: '守灯人的左手有旧伤。' } });
+      await act(async () => { fireEvent.click(screen.getByTestId('discuss-resource')); });
+      expect(calls).toEqual(['save', 'attach']);
+    });
+
     const renderPolishable = (onNaturalPolish = vi.fn(), content = 'Hello world', extra: Partial<EditorProps> = {}) => {
       render(<SimpleEditor {...baseProps({ content, onNaturalPolish, ...extra })} />);
       return getBody();

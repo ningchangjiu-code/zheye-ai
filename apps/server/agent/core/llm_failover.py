@@ -672,6 +672,7 @@ def _call_kwargs(
             if isinstance(call.get(budget_key), int):
                 call[budget_key] += THINKING_HEADROOM_TOKENS
     call["model"] = provider.model
+    provider.apply_account_options(call)
     return call
 
 

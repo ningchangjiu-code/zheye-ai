@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
 from fastapi import File as FastAPIFile
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
@@ -21,6 +21,8 @@ from core.project_access import verify_project_ownership
 from database import get_session
 from models import File, Project, User
 from models.file_model import MAX_FILE_TITLE_LENGTH
+from services.chat_attachment_parser import MAX_UPLOAD_BYTES
+from services.chat_attachments import preview_upload, remove_upload, save_upload
 from services.core.auth_service import get_current_active_user
 from services.features.file_version_service import get_file_version_service
 from services.file_tree_rules import resolve_new_file_order, validate_parent_assignment
@@ -307,6 +309,46 @@ def _create_imported_tree(
     except Exception:
         session.rollback()
         raise
+
+
+@router.post("/projects/{project_id}/chat-attachments")
+def upload_chat_attachment(
+    project_id: str,
+    file: UploadFile,
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+):
+    verify_project_ownership(project_id, current_user, session)
+    return save_upload(
+        session, user_id=current_user.id, project_id=project_id,
+        filename=file.filename or "", payload=file.file.read(MAX_UPLOAD_BYTES + 1),
+    )
+
+
+@router.get("/projects/{project_id}/chat-attachments/{attachment_id}")
+def preview_chat_attachment(
+    project_id: str,
+    attachment_id: str,
+    content: bool = False,
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+) -> Response:
+    verify_project_ownership(project_id, current_user, session)
+    data, media_type = preview_upload(
+        session, user_id=current_user.id, project_id=project_id, attachment_id=attachment_id, content=content
+    )
+    return Response(data, media_type=media_type, headers={"Cache-Control": "private, no-store"})
+
+
+@router.delete("/projects/{project_id}/chat-attachments/{upload_id}", status_code=204)
+def delete_chat_attachment(
+    project_id: str,
+    upload_id: str,
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+) -> None:
+    verify_project_ownership(project_id, current_user, session)
+    remove_upload(session, user_id=current_user.id, project_id=project_id, upload_id=upload_id)
 
 
 @router.get(

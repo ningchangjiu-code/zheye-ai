@@ -471,6 +471,19 @@ class TestContextAssembler:
         assert items[0].priority == ContextPriority.CRITICAL
         assert items[0].metadata["attached"] is True
 
+    def test_status_reaches_manifest_and_focus_without_changing_text(self, db_session, test_project, create_file):
+        from agent.loop.turn_context import _project_files_block
+
+        draft = create_file("灯塔", "lore", "旧设计")
+        draft.file_metadata = '{"folio_status":"discarded"}'
+        db_session.add(draft)
+        db_session.commit()
+        assembler = ContextAssembler()
+        item = assembler.file_to_context_item(draft, is_focus=True)
+        assert item.content == "旧设计"
+        assert "folio_status=discarded" in assembler.format_context([item])
+        assert "folio_status=discarded" in _project_files_block(db_session, project_id=test_project.id, force_en=False)
+
     def test_attached_folder_does_not_include_files_from_another_project(
         self,
         db_session,

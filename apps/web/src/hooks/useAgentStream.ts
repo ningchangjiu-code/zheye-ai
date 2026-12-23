@@ -17,7 +17,9 @@
  * @module hooks/useAgentStream
  */
 
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, useContext } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { modelMetadata, usageKey } from "../lib/modelSelection";
 import {
   fetchAgentRunStatus,
   generateClientRunToken,
@@ -97,6 +99,7 @@ export function useAgentStream(
   projectId: string,
   options: UseAgentStreamOptions = {},
 ): UseAgentStreamReturn {
+  const queryClient = useContext(QueryClientContext);
   const [state, setState] = useState<AgentStreamState>(initialState);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -690,10 +693,18 @@ export function useAgentStream(
           session_id: request.session_id ?? sessionIdRef.current ?? undefined,
           selected_text: request.selected_text,
           ui_action: request.ui_action,
-          metadata: request.metadata,
+          metadata: modelMetadata(queryClient, request.metadata),
           selected_skill_ids: request.selected_skill_ids,
         },
         buildAgentStreamCallbacks({
+          onModelUsage: (data) => {
+            if (data.session_id && data.served_model) {
+              queryClient?.setQueryData(usageKey(data.session_id), {
+                model: data.served_model,
+                tokens: data.prompt_tokens,
+              });
+            }
+          },
           isStaleEvent,
           closed,
           streamClosedRef,
@@ -761,6 +772,7 @@ export function useAgentStream(
     },
     [
       projectId,
+      queryClient,
       enterBackgroundMode,
       leaveBackgroundMode,
       stopRunOnDeparture,

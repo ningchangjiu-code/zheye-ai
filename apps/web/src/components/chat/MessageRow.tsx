@@ -6,7 +6,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowRight, Check, Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { ArrowRight, Check, Copy, GitBranch, Paperclip, Pencil, Play, RotateCw, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { toast } from '../../lib/toast';
 import { LazyMarkdown } from '../LazyMarkdown';
 import { ToolResultCard } from '../ToolResultCard';
@@ -45,6 +45,9 @@ import type { RowDataProps } from './messageTypes';
  */
 export const MessageRow = React.memo(function MessageRow({
   message,
+  replyAnchor,
+  onConversationAction,
+  actionsBusy,
   previousRole,
   nextRole,
   formatTime,
@@ -59,7 +62,15 @@ export const MessageRow = React.memo(function MessageRow({
   nextStepsBlocked = false,
   onReturnSteeringToInput,
 }: RowDataProps): React.ReactElement {
-  const { t } = useTranslation(['chat']);
+  const { t, i18n } = useTranslation(['chat']);
+  const english = i18n?.language?.startsWith("en");
+  const [editing, setEditing] = useState<string | null>(null);
+  const anchor = message.backendMessageId || replyAnchor;
+  const selectedText = message.references?.selected_text;
+  const uploadIds = message.references?.chat_attachment_ids;
+  const uploadNames = message.references?.chat_upload_names;
+  const quotes = message.references?.text_quotes;
+  const actionStyle = 'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] disabled:opacity-40 md:h-7 md:w-7';
   const { isMobile, switchToEditor } = useMobileLayout();
   // Phones keep the chat in front while the AI writes; the latest round that wrote files offers
   // the manuscript and opens the latest written file (even after a reload or device switch).
@@ -111,8 +122,8 @@ export const MessageRow = React.memo(function MessageRow({
   const isFeedbackDisabled = isFeedbackPending || !canSubmitFeedback;
 
   const copyableText = useMemo(
-    () => extractCopyableText(message.role, hasDisplayItems, orderedDisplayItems, displayContent),
-    [message.role, hasDisplayItems, orderedDisplayItems, displayContent],
+    () => message.role === 'user' && onConversationAction ? displayContent : extractCopyableText(message.role, hasDisplayItems, orderedDisplayItems, displayContent),
+    [message.role, hasDisplayItems, orderedDisplayItems, displayContent, onConversationAction],
   );
 
   const [copied, setCopied] = useState(false);
@@ -145,7 +156,7 @@ export const MessageRow = React.memo(function MessageRow({
   // Always show timestamp for the last message in a role group, or for standalone messages
   const shouldShowTimestamp = isLastInRoleGroup;
   const isUser = message.role === 'user';
-  const hasAssistantFooterActions = !isUser && (shouldShowFeedbackActions || Boolean(copyableText));
+  const hasFooterActions = shouldShowFeedbackActions || Boolean(copyableText) || Boolean(onConversationAction && anchor);
   const hasActiveFooterState = copied || Boolean(selectedFeedbackVote) || (shouldShowFeedbackActions && !canSubmitFeedback);
 
   const rowPaddingClass = isUser
@@ -162,6 +173,23 @@ export const MessageRow = React.memo(function MessageRow({
     <div className={`cv-auto-chat-row group/msg flex flex-col ${isUser ? 'items-end' : 'items-stretch'} ${rowPaddingClass}`}>
       {/* Content */}
       <div className={isUser ? 'max-w-[88%] min-w-0' : 'w-full min-w-0 overflow-hidden'}>
+        {isUser && onOpenFile && Array.isArray(uploadIds) && uploadIds.map((id, index) => {
+          const name = typeof id === 'string' && uploadNames && typeof uploadNames === 'object'
+            ? (uploadNames as Record<string, unknown>)[id] : null;
+          const title = typeof name === 'string' ? name : (english ? 'Attachment ' : '附件 ') + (index + 1);
+          return typeof id === 'string' && <button key={id} type="button"
+            className="mb-1 inline-flex max-w-full items-center gap-1 rounded-lg bg-[hsl(var(--bg-tertiary))] px-2 py-1.5 text-xs"
+            onClick={() => onOpenFile(id, "upload", title)}><Paperclip size={13} /><span className="truncate">{title}</span></button>;
+        })}
+        {isUser && Array.isArray(quotes) && quotes.map((quote, index) => (
+          typeof quote?.text === 'string' && <blockquote key={index}
+            className="mb-2 line-clamp-3 whitespace-pre-wrap break-words border-l-2 border-[hsl(var(--accent-primary))] pl-2 text-xs text-[hsl(var(--text-secondary))]">
+            {typeof quote.fileTitle === "string" && <strong>{quote.fileTitle} · </strong>}{quote.text}
+          </blockquote>
+        ))}
+        {isUser && typeof selectedText === 'string' && (
+          <blockquote className="mb-2 line-clamp-3 whitespace-pre-wrap break-words border-l-2 border-[hsl(var(--accent-primary))] pl-2 text-xs text-[hsl(var(--text-secondary))]">{selectedText}</blockquote>
+        )}
         {hasDisplayItems ? (
           <OrderedMessageItems
             items={orderedDisplayItems!}
@@ -353,19 +381,33 @@ export const MessageRow = React.memo(function MessageRow({
         )}
 
         {/* Footer: borderless ghost actions + muted timestamp on one compact row */}
-        {(hasAssistantFooterActions || shouldShowTimestamp) && (
+        {editing !== null && anchor && onConversationAction && (
+          <form className="mt-2 flex flex-wrap justify-end gap-2 text-xs" onSubmit={async event => {
+            event.preventDefault();
+            if (await onConversationAction("edit", anchor, editing.trim())) setEditing(null);
+          }}>
+            <textarea autoFocus rows={4} className="w-full min-w-0 rounded-lg border bg-transparent p-2 text-sm"
+              aria-label={english ? "Edit message" : "编辑消息"} value={editing}
+              onChange={event => setEditing(event.target.value)} />
+            <button type="button" onClick={() => setEditing(null)}>{english ? "Cancel" : "取消"}</button>
+            <button type="submit" className={CHAT_CARD_PRIMARY_BUTTON} disabled={!editing.trim() || actionsBusy}>
+              {english ? "Send in new branch" : "在新分支发送"}
+            </button>
+          </form>
+        )}
+        {(hasFooterActions || shouldShowTimestamp) && (
           <div
-            className={`flex items-center gap-2 ${
+            className={`flex flex-wrap items-center gap-2 ${
               isUser
                 ? 'justify-end mt-1 px-0.5'
-                : hasAssistantFooterActions
+                : hasFooterActions
                   ? 'justify-between mt-1.5'
                   : 'justify-start mt-1.5'
             }`}
           >
-            {hasAssistantFooterActions && (
+            {hasFooterActions && (
               <div
-                className={`flex items-center gap-0.5 transition-opacity duration-[var(--duration-instant)] ease-[var(--ease-standard)] ${
+                className={`flex flex-wrap items-center gap-0.5 transition-opacity duration-[var(--duration-instant)] ease-[var(--ease-standard)] ${
                   hasActiveFooterState
                     ? 'opacity-100'
                     : 'opacity-100 md:opacity-50 md:group-hover/msg:opacity-100 md:group-focus-within/msg:opacity-100'
@@ -400,6 +442,21 @@ export const MessageRow = React.memo(function MessageRow({
                     </span>
                   </>
                 )}
+                {onConversationAction && anchor && !message.steering && (isUser ? (
+                  <button type="button" disabled={actionsBusy} className={actionStyle}
+                    title={english ? "Edit in new branch" : "编辑消息并创建分支"}
+                    onClick={() => setEditing(message.content)}><Pencil size={14} /></button>
+                ) : <>
+                  <button type="button" disabled={actionsBusy} className={actionStyle}
+                    title={english ? "Regenerate in new branch" : "在新分支重新生成"}
+                    onClick={() => void onConversationAction("retry", anchor)}><RotateCw size={14} /></button>
+                  <button type="button" disabled={actionsBusy} className={actionStyle}
+                    title={english ? "Branch from here" : "从这里创建分支"}
+                    onClick={() => void onConversationAction("through", anchor)}><GitBranch size={14} /></button>
+                  {!nextRole && <button type="button" disabled={actionsBusy} className={actionStyle}
+                    title={english ? "Continue" : "继续生成"}
+                    onClick={() => void onConversationAction("continue", anchor)}><Play size={14} /></button>}
+                </>)}
                 {shouldShowFeedbackActions && (
                   <>
                     <button

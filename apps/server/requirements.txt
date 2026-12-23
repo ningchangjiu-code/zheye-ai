@@ -38,6 +38,9 @@ numpy>=1.24.0
 
 # File encoding detection
 chardet>=5.0.0
+# Text extraction from PDF chat attachments
+pypdf>=7.4.2,<8
+Pillow>=11.3,<15
 
 # Chinese number conversion (中文数字转阿拉伯数字)
 cn2an>=0.5.0

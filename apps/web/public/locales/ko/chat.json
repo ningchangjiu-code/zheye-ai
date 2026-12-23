@@ -1,5 +1,7 @@
 {
   "panel": {
+    "conversation": "대화",
+    "waitBeforeSwitch": "답변이 끝나면 전환하세요.",
     "title": "AI 어시스턴트",
     "processing": "처리 중",
     "loadingHistory": "대화 불러오는 중…",
@@ -72,6 +74,19 @@
     "sessionListFailed": "대화를 불러오지 못했습니다"
   },
   "input": {
+    "mentionEmpty": "일치하는 자료가 없습니다.",
+    "mentionListLabel": "작품 자료",
+    "mentionLoadError": "목록을 불러오지 못했습니다. 다시 시도하세요.",
+    "mentionLoading": "목록 불러오는 중",
+    "mentionSearchTitle": "“{{query}}” 참조",
+    "mentionTitle": "파일 또는 폴더 참조",
+    "openMaterial": "“{{title}}” 열기",
+    "referenceAlreadyAdded": "이미 추가한 자료입니다.",
+    "referenceCouldNotAdd": "자료를 추가할 수 없습니다.",
+    "referenceLimit": "한 번에 최대 5개까지 참조할 수 있습니다.",
+    "askSelection": "새 대화에서 논의",
+    "addNote": "메모",
+    "highlight": "강조",
     "placeholder": "다음에 무엇을 쓰거나 수정할까요…",
     "placeholderWhileProcessing": "집필 중이에요… 다음 아이디어를 미리 적어 두셔도 돼요",
     "placeholderQuotaExhausted": "아이디어를 여기에 미리 적어 두고 나중에 보내 보세요…",

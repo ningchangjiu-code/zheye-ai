@@ -1,5 +1,7 @@
 {
   "panel": {
+    "conversation": "Percakapan",
+    "waitBeforeSwitch": "Tunggu hingga jawaban selesai sebelum beralih.",
     "title": "Asisten AI",
     "processing": "Memproses",
     "loadingHistory": "Memuat percakapan…",
@@ -72,6 +74,19 @@
     "sessionListFailed": "Percakapan tidak dapat dimuat"
   },
   "input": {
+    "mentionEmpty": "Tidak ada yang cocok.",
+    "mentionListLabel": "Berkas karya",
+    "mentionLoadError": "Daftar gagal dimuat. Coba lagi.",
+    "mentionLoading": "Memuat berkas",
+    "mentionSearchTitle": "Rujuk “{{query}}”",
+    "mentionTitle": "Rujuk berkas atau folder",
+    "openMaterial": "Buka “{{title}}”",
+    "referenceAlreadyAdded": "Referensi sudah ditambahkan.",
+    "referenceCouldNotAdd": "Referensi tidak dapat ditambahkan.",
+    "referenceLimit": "Maksimal 5 referensi sekaligus.",
+    "askSelection": "Diskusikan terpisah",
+    "addNote": "Catatan",
+    "highlight": "Sorot",
     "placeholder": "Apa yang ingin kita tulis atau revisi berikutnya…",
     "placeholderWhileProcessing": "Sedang menulis… silakan catat ide Anda berikutnya",
     "placeholderQuotaExhausted": "Catat ide Anda di sini untuk dikirim nanti…",

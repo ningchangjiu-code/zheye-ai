@@ -17,6 +17,7 @@ import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useCallback,
 import { Panel, Group, Separator, type GroupImperativeHandle } from "react-resizable-panels";
 import { Loader2 } from "lucide-react";
 import { useFolio } from "../folio/useFolio";
+import { useSidebarStore } from "../stores/sidebarStore";
 import { Header } from "./Header";
 import { BottomTabs } from "./BottomTabs";
 import type { MobilePanel } from "./BottomTabs";
@@ -78,7 +79,6 @@ const isEditableActiveElement = (element: Element | null): boolean => {
 };
 
 type SplitLayoutVariant = "desktop" | "tablet";
-type LayoutMode = "mobile" | SplitLayoutVariant;
 
 const SPLIT_PANEL_IDS = {
   sidebar: "workbench-sidebar",
@@ -98,25 +98,25 @@ const SPLIT_LAYOUT_PRESETS: Record<SplitLayoutVariant, SplitLayoutPreset> = {
   desktop: {
     containerClassName:
       "h-dvh overflow-hidden bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] flex flex-col fixed inset-0",
-    sidebar: { defaultSize: "18%", minSize: 180 },
-    editor: { defaultSize: "54%", minSize: "34%" },
-    chat: { defaultSize: "28%", minSize: 300 },
+    sidebar: { defaultSize: "20%", minSize: 180 },
+    editor: { defaultSize: "48%", minSize: "30%" },
+    chat: { defaultSize: "32%", minSize: 300 },
     layout: {
-      [SPLIT_PANEL_IDS.sidebar]: 18,
-      [SPLIT_PANEL_IDS.editor]: 54,
-      [SPLIT_PANEL_IDS.chat]: 28,
+      [SPLIT_PANEL_IDS.sidebar]: 20,
+      [SPLIT_PANEL_IDS.editor]: 48,
+      [SPLIT_PANEL_IDS.chat]: 32,
     },
   },
   tablet: {
     containerClassName:
       "viewport-shell h-dvh overflow-hidden bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] flex flex-col fixed inset-0",
-    sidebar: { defaultSize: "22%", minSize: "20%" },
-    editor: { defaultSize: "49%", minSize: "32%" },
-    chat: { defaultSize: "29%", minSize: 280 },
+    sidebar: { defaultSize: "25%", minSize: "20%" },
+    editor: { defaultSize: "40%", minSize: "30%" },
+    chat: { defaultSize: "35%", minSize: 280 },
     layout: {
-      [SPLIT_PANEL_IDS.sidebar]: 22,
-      [SPLIT_PANEL_IDS.editor]: 49,
-      [SPLIT_PANEL_IDS.chat]: 29,
+      [SPLIT_PANEL_IDS.sidebar]: 25,
+      [SPLIT_PANEL_IDS.editor]: 40,
+      [SPLIT_PANEL_IDS.chat]: 35,
     },
   },
 };
@@ -173,22 +173,20 @@ const WorkbenchLayoutContent: React.FC<
   useLayoutEffect(()=>{
     if(chatFocusRequest!==lastRequest.current) {
       lastRequest.current=chatFocusRequest;
-      reveal("chat");
+      window.dispatchEvent(new Event("folio:chat"));
     }
-  },[chatFocusRequest,reveal]);
+  },[chatFocusRequest]);
   useEffect(()=>{
-    const showChat=()=>reveal("chat");
+    const showChat = () => {
+      reveal("chat");
+      if (isMobile) setActivePanel("chat");
+    };
     window.addEventListener("folio:chat",showChat);
     return ()=>window.removeEventListener("folio:chat",showChat);
-  },[reveal]);
-  useEffect(() => {
-    const toggleFocus = () => folio.toggle("focus");
-    window.addEventListener("folio:toggle-focus", toggleFocus);
-    return () => window.removeEventListener("folio:toggle-focus", toggleFocus);
-  }, [folio]);
+  },[isMobile, reveal, setActivePanel]);
   const { currentProjectId } = useProject();
   const { user } = useAuth();
-  const { setTheme } = useTheme();
+  const { theme, setTheme, accentColor } = useTheme();
   const { saveScrollPosition, restoreScrollPosition } = useScrollMemory(currentProjectId || "default");
   const [isMobileKeyboardOpen, setIsMobileKeyboardOpen] = useState(false);
   const groupRef = useRef<GroupImperativeHandle | null>(null);
@@ -197,53 +195,33 @@ const WorkbenchLayoutContent: React.FC<
   const chatPanelRef = useRef<HTMLDivElement>(null);
 
   const workspaceLayoutKey = `folio-panel-layout:${user?.id ?? "guest"}:${currentProjectId ?? ""}:${splitVariant}`;
-  const [readingTheme, setReadingTheme] = useState<ReadingTheme>(() => {
+  const [lightTheme, setLightTheme] = useState<ReadingTheme>(() => {
     try {
       const saved = localStorage.getItem(`folio-reading-theme:${user?.id ?? "guest"}`);
-      return READING_THEMES.includes(saved as ReadingTheme) ? saved as ReadingTheme : "paper";
+      return saved === "white" || saved === "eye" ? saved : "paper";
     } catch {
       return "paper";
     }
   });
 
+  const readingTheme = theme === "dark" ? "dark" : lightTheme;
+
   useEffect(() => {
-    setTheme(readingTheme === "dark" ? "dark" : "light");
     try {
       localStorage.setItem(`folio-reading-theme:${user?.id ?? "guest"}`, readingTheme);
     } catch {
       // The current palette remains applied if browser storage is unavailable.
     }
-  }, [readingTheme, setTheme, user?.id]);
+  }, [readingTheme, user?.id]);
 
   const cycleReadingTheme = useCallback(() => {
-    setReadingTheme((current) => {
-      const next = READING_THEMES[(READING_THEMES.indexOf(current) + 1) % READING_THEMES.length];
-      setTheme(next === "dark" ? "dark" : "light");
-      return next;
-    });
-  }, [setTheme]);
+    const next = READING_THEMES[(READING_THEMES.indexOf(readingTheme) + 1) % READING_THEMES.length];
+    if (next !== "dark") setLightTheme(next);
+    setTheme(next === "dark" ? "dark" : "light");
+  }, [readingTheme, setTheme]);
 
   const preset = SPLIT_LAYOUT_PRESETS[splitVariant];
-  const layoutMode: LayoutMode = isMobile ? "mobile" : splitVariant;
-  const previousLayoutModeRef = useRef<LayoutMode>(layoutMode);
   const mobileKeyboardOpen = isMobile && isMobileKeyboardOpen;
-
-  // Apply tablet/desktop default panel proportions imperatively when crossing
-  // breakpoints (mobile -> split or tablet <-> desktop) without remounting Group.
-  useEffect(() => {
-    const previousMode = previousLayoutModeRef.current;
-    previousLayoutModeRef.current = layoutMode;
-
-    if (isMobile || previousMode === layoutMode) {
-      return;
-    }
-
-    try {
-      groupRef.current?.setLayout(SPLIT_LAYOUT_PRESETS[splitVariant].layout);
-    } catch {
-      // Group imperative handle can be unavailable in detached/mocked trees.
-    }
-  }, [isMobile, layoutMode, splitVariant]);
 
   useLayoutEffect(() => {
     if (isMobile) return;
@@ -377,7 +355,7 @@ const WorkbenchLayoutContent: React.FC<
     : "flex-1 overflow-hidden min-h-0";
 
   return (
-    <div className={containerClassName+" fy-app"} data-reading-theme={readingTheme} data-files={folio.files?"off":"on"} data-chat={folio.chat?"off":"on"} data-focus={folio.focus} data-testid="app-layout">
+    <div className={containerClassName+" fy-app"} data-reading-theme={readingTheme} data-custom-accent={accentColor && accentColor !== "#316955"} data-files={folio.files?"off":"on"} data-chat={folio.chat?"off":"on"} data-focus={folio.focus} data-testid="app-layout">
       <Header folio={folio} readingTheme={readingTheme} onCycleTheme={cycleReadingTheme} />
       <WorkbenchDocumentTabs />
 
@@ -485,10 +463,13 @@ const WorkbenchLayoutContent: React.FC<
         </Group>
       </main>
 
-      <WritingStatusBar />
+      {!isMobile && <WritingStatusBar key={currentProjectId} />}
 
       {isMobile && !mobileKeyboardOpen && (
-        <BottomTabs activeTab={activePanel} onTabChange={setActivePanel} />
+        <BottomTabs activeTab={activePanel} onTabChange={(panel) => {
+          if (panel === "chat") window.dispatchEvent(new Event("folio:chat"));
+          else setActivePanel(panel);
+        }} />
       )}
     </div>
   );
@@ -528,15 +509,19 @@ export const Layout: React.FC<LayoutProps> = ({ middle, right }) => {
   // Pressing it a second time toggles search closed.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing || document.querySelector('[role="dialog"],dialog[open]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (!isMobile && useSidebarStore.getState().activeTab === "conversations") {
+          useSidebarStore.getState().setActiveTab("resources");
+        }
         toggleSearch();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [toggleSearch]);
+  }, [isMobile, toggleSearch]);
 
   return (
     <MobileLayoutProvider isMobile={isMobile}>

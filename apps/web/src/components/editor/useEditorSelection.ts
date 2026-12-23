@@ -89,6 +89,7 @@ export function useEditorSelection({
         padding: ${styles.padding};
         border: ${styles.border};
         line-height: ${styles.lineHeight};
+        text-indent: ${styles.textIndent};
         letter-spacing: ${styles.letterSpacing};
       `;
 

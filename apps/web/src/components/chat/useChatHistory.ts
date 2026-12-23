@@ -256,7 +256,6 @@ export function useChatHistory({
       setSuggestionDisplayState,
       t,
       userId,
-      getSessionRecentMessages,
     ],
   );
 
@@ -420,6 +419,7 @@ export function useChatHistory({
   const runNewSession = useCallback(
     async (params: {
       projectId: string | null;
+      create?: () => Promise<{ id: string; title: string; message_count: number }>;
       setStarterProjectId: Dispatch<SetStateAction<string | null>>;
       resetSuggestionsForNewRound: () => void;
       resetPendingContextClears: () => void;
@@ -441,8 +441,9 @@ export function useChatHistory({
         currentProjectIdRef.current === projectId && requestSeq === newSessionRequestSeqRef.current;
 
       try {
-        const created = await createNewSession(projectId);
+        const created = params.create ? await params.create() : await createNewSession(projectId);
         if (!ownsRequest()) return;
+        window.dispatchEvent(new Event("folio:conversations-changed"));
         params.resetPendingContextClears();
         currentAgentSessionIdRef.current = created.id;
         setCurrentSessionTitle(created.title ?? null);
@@ -461,6 +462,11 @@ export function useChatHistory({
         params.clearMatchedSkills();
         params.resetStream();
         params.clearQuotaAndStop();
+        if (params.create) {
+          if (created.message_count && !(await loadChatHistory(projectId, false, created))) return;
+          setSuggestionDisplayState("ready");
+          return created.id;
+        }
         // Suggestions cannot turn a committed session into a creation failure.
         void params.requestInitialSuggestions(projectId, []).catch((error) => {
           logger.error("Failed to load new-session suggestions:", error);

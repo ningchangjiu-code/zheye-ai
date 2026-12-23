@@ -300,6 +300,7 @@ async def init_db():
             await conn.execute(
                 text(
                     "ALTER TABLE user_preference "
+                    "ADD COLUMN IF NOT EXISTS model_catalog JSON, "
                     "ADD COLUMN IF NOT EXISTS model_provider VARCHAR(64), "
                     "ADD COLUMN IF NOT EXISTS model_base_url VARCHAR(500), "
                     "ADD COLUMN IF NOT EXISTS model_name VARCHAR(200), "

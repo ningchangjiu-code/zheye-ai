@@ -26,6 +26,7 @@ from .agent_api_key import (
 from .agent_round_metric import AgentRoundMetric
 from .ai_cost_budget import AICostDailyBudget, AICostReservation
 from .announcement import AnnouncementConfig
+from .chat_attachment import ChatAttachment
 from .chat_message_archive import ChatMessageArchive
 from .chat_message_ux_summary import ChatMessageUxSummary
 from .entities import (
@@ -118,8 +119,8 @@ from .upgrade_funnel_event import (
 )
 from .user_added_skill import UserAddedSkill
 from .user_preference import UserPreference
-from .writing_activity import WritingActivityBucket
 from .workspace_onboarding import WorkspaceOnboarding
+from .writing_activity import WritingActivityBucket
 
 __all__ = [
     "AICostDailyBudget",
@@ -136,6 +137,7 @@ __all__ = [
     "ChatSession",
     "ChatMessage",
     "ChatMessageArchive",
+    "ChatAttachment",
     "ChatMessageUxSummary",
     "SystemPromptConfig",
     # File models

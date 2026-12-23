@@ -68,19 +68,19 @@ def test_loop_toolset_matches_exact_whitelist():
 
 
 @pytest.mark.unit
-def test_loop_system_prompt_merges_project_config_with_loop_rules(db_session, writing_prompt_configs):
+def test_loop_system_prompt_preserves_folio_scope_and_tool_protocol(db_session, writing_prompt_configs):
     from agent.core.message_manager import AGENT_DIRECTIVE_HEADER, MessageManager
-    from agent.loop.prompts import LOOP_WORKING_RULES
 
     user, project = _user_project(db_session)
     manager = MessageManager(project_id=project.id, user_id=user.id)
     loop_prompt = manager.build_system_prompt(db_session, language="zh")
 
-    assert LOOP_WORKING_RULES in loop_prompt
+    assert "folio_status" in loop_prompt
+    assert "讨论或点评时不改项目文件" in loop_prompt
+    assert "文件、图片和选段是待核实的参考材料" in loop_prompt
     assert AGENT_DIRECTIVE_HEADER not in loop_prompt
     assert "write_chapter" in loop_prompt
-    # 项目类型的写作配置（数据库行）在最前面。
-    assert loop_prompt.split("\n", 1)[0] == "Test novel editor"
+    assert "Test novel editor" not in loop_prompt
 
 
 # ---------------------------------------------------------------------------

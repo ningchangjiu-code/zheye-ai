@@ -1314,6 +1314,7 @@ AGENT_METADATA_MAX_LIST_ITEMS = 20
 # metadata 整体序列化后的字符上限（引用片段会带正文）。
 AGENT_METADATA_MAX_CHARS = 100000
 _AGENT_METADATA_LIST_KEYS = (
+    "chat_attachment_ids",
     "attached_file_ids",
     "attached_library_materials",
     "text_quotes",
@@ -1524,6 +1525,32 @@ async def stream_request(
     # Verify project access first to avoid charging quota for unauthorized/invalid projects
     await verify_project_access(body.project_id, session, current_user)
 
+    from models import UserPreference
+    from services.features.model_preference_service import resolve_selection
+
+    def validate_inputs(check_session: Session):
+        selected = resolve_selection(
+            check_session.get(UserPreference, user_id), body.metadata, session_id=body.session_id
+        )
+        if "chat_attachment_ids" in body.metadata:
+            from services.chat_attachments import validate_attachment_request
+
+            validate_attachment_request(
+                check_session, project_id=body.project_id, user_id=user_id, metadata=body.metadata,
+                supports_vision=bool(selected and selected.supports_vision),
+                supports_tools=selected is None or selected.supports_tools,
+            )
+        return selected
+
+    def preflight_sync():
+        with create_session() as check_session:
+            return validate_inputs(check_session)
+
+    if should_offload_session_work(session):
+        selected_provider = await asyncio.to_thread(preflight_sync)
+    else:
+        selected_provider = validate_inputs(session)
+
     # Validate structured UI action target strictly on the current request before charging quota.
     if body.ui_action == UI_ACTION_NATURAL_POLISH:
         raw_file_id = body.metadata.get("current_file_id") if isinstance(body.metadata, dict) else None
@@ -1725,6 +1752,7 @@ async def stream_request(
             run_report=run_report,
             run_outcome=run_outcome,
             account_run_slot=account_slot,
+            **({"selected_provider": selected_provider} if selected_provider is not None else {}),
         )
 
         # 先在路由里取出第一个事件：process_stream 在发出 session_started 之前

@@ -211,12 +211,40 @@ export async function getChatSessions(
   limit = 50,
   offset = 0,
   signal?: AbortSignal,
+  search?: string,
 ): Promise<ChatSessionListResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (search?.trim()) params.set("q", search.trim());
   return api.get<ChatSessionListResponse>(
     `/api/v1/chat/session/${projectId}/list?${params}`,
     signal ? { signal } : undefined,
   );
+}
+
+function historyEndpoint(projectId: string, sessionId: string) {
+  return `/api/v1/chat/session/${encodeURIComponent(projectId)}/history/${encodeURIComponent(sessionId)}`;
+}
+
+export function renameConversation(projectId: string, sessionId: string, title: string) {
+  return api.patch<ChatSession>(historyEndpoint(projectId, sessionId), { title });
+}
+
+export interface ConversationBranch {
+  session: ChatSession;
+  question: string | null;
+  references: Record<string, unknown>;
+}
+
+export function createBranch(
+  projectId: string,
+  sessionId: string,
+  messageId: string,
+  mode: "through" | "retry",
+  title: string,
+) {
+  return api.post<ConversationBranch>(`${historyEndpoint(projectId, sessionId)}/branch`, {
+    message_id: messageId, mode, title,
+  });
 }
 
 /**
@@ -281,6 +309,7 @@ export async function submitMessageFeedback(
 }
 
 export const chatApi = {
+  renameConversation,
   getRecentMessages,
   getSessionRecentMessages,
   getChatSessions,

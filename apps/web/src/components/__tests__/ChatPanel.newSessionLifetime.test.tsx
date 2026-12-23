@@ -97,6 +97,7 @@ beforeEach(async () => {
   localStorage.setItem('user', JSON.stringify(user)); localStorage.setItem('auth_validated_at', String(Date.now())); localStorage.setItem('zenstory-language', 'en')
   route = async (path, body) => {
     if (path === '/api/auth/me') return json(user)
+    if (path === '/api/auth/me/model-connection') return json({ profiles: [], deployed: [] })
     if (path === '/api/v1/projects') return json([project('a'), project('b')])
     if (/^\/api\/v1\/chat\/session\/[ab]\/recent$/.test(path)) return json(history(path.split('/')[5]))
     if (/^\/api\/v1\/chat\/session\/[ab]\/new$/.test(path)) return json({ id: 'new-session', project_id: path.split('/')[5] })
@@ -173,7 +174,7 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
     const beforeRetry = requests.length
     recovered = true
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await until(() => !has('Current chat could not be synced') && (result === 'history' ? has('SAVED MESSAGE 4') : has('panel.welcome')))
+    await until(() => !has('Current chat could not be synced') && (result === 'history' ? has('SAVED MESSAGE 4') : Boolean(screen.queryByTestId('chat-empty-conversation'))))
     expect(requests.slice(beforeRetry).map(({ path, method }) => ({ path, method }))).toEqual([
       { path: '/api/v1/chat/session/a/recent', method: 'GET' },
     ])
@@ -183,29 +184,29 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
     if (result === 'history') {
       savedHistory.forEach(message => expect(has(message.content)).toBe(true))
       expect(has('panel.welcome')).toBe(false)
-    } else expect(has('panel.suggestions')).toBe(true)
+    } else expect(has('panel.suggestions')).toBe(false)
   })
 
   it('control: ordinary current A new session clears A history using enabled toolbar and actual API', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({ id: 'a-new-session', project_id: 'a' }); const normal = route; route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
     expect((newButton() as HTMLButtonElement).disabled).toBe(false); fireEvent.click(newButton()); await flush(); expect(has('A HISTORY KEEP')).toBe(true)
     session.settle(); await flush(); snapshot('healthy A completion')
     expect(has('A HISTORY KEEP')).toBe(false); expect(screen.getByTestId('actual-project').textContent).toBe('a')
     expect(requests.filter(x => x.path === '/api/v1/chat/session/a/new')).toHaveLength(1)
-    expect(requests.find(x => x.path.endsWith('/new'))?.query.title).toBe('New Chat'); expect(has('A OWN SUGGESTION')).toBe(true)
+    expect(requests.find(x => x.path.endsWith('/new'))?.query.title).toBe('New Chat'); expect(suggestionRequests()).toHaveLength(0)
   })
 
 
   it('deduplicates same-tick new-session clicks and shows pending feedback while retaining the draft', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({ id: 'a-new-session', project_id: 'a' }); const normal = route
     route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
     act(() => { fireEvent.click(newButton()); fireEvent.click(newButton()) })
     await flush()
     expect(requests.filter(request => request.path.endsWith('/a/new'))).toHaveLength(1)
     expect(newButton()).toBeDisabled()
-    expect(screen.getByRole('status')).toHaveTextContent('Creating new chat')
+    expect(newButton()).toHaveTextContent('Creating new chat')
     fireEvent.change(screen.getByTestId('chat-input'), { target: { value: 'Keep this typed idea' } })
     fireEvent.click(screen.getByTestId('send-button'))
     expect(requests.filter(request => request.path === '/api/v1/agent/stream')).toHaveLength(0)
@@ -217,33 +218,26 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
     expect(screen.getByTestId('chat-input')).toHaveValue('Keep this typed idea')
   })
 
-  it('keeps a ready inspiration timer from consuming the idea after creation synchronously starts', async () => {
+  it('retains a legacy dashboard idea without sending it when a new chat is created', async () => {
     const idea = 'Owned dashboard idea stays safe'
     localStorage.setItem('zenstory_inspiration_a', JSON.stringify({ content: idea, timestamp: Date.now() }))
-    const timers = vi.spyOn(globalThis, 'setTimeout')
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
-    let timerIndex = -1
-    timers.mock.calls.forEach(([, delay], index) => { if (delay === 500) timerIndex = index })
-    expect(timerIndex).toBeGreaterThanOrEqual(0)
-    const callback = timers.mock.calls[timerIndex][0] as () => void
-    clearTimeout(timers.mock.results[timerIndex].value)
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({ id: 'a-new-session', project_id: 'a' }); const normal = route
     route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
     try {
-      // Ready timer tasks may run before passive-effect cleanup. Exercise the
-      // existing callback with the same-tick ref lock, without an intervening render.
-      act(() => { fireEvent.click(newButton()); callback() })
+      fireEvent.click(newButton())
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
       expect(localStorage.getItem('zenstory_inspiration_a')).not.toBeNull()
       expect(requests.filter(request => request.path === '/api/v1/agent/stream')).toHaveLength(0)
       session.settle(); await flush()
       await act(async () => { await vi.advanceTimersByTimeAsync(500) }); await flush()
-      expect(requests.filter(request => request.path === '/api/v1/agent/stream')).toHaveLength(1)
-      expect(localStorage.getItem('zenstory_inspiration_a')).toBeNull()
-    } finally { session.settle(); timers.mockRestore(); await flush() }
+      expect(requests.filter(request => request.path === '/api/v1/agent/stream')).toHaveLength(0)
+      expect(JSON.parse(localStorage.getItem('zenstory_inspiration_a')!)).toMatchObject({ content: idea })
+    } finally { session.settle(); await flush() }
   })
 
   it('reports a failed creation and reloads the server active history instead of keeping stale context', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const error = vi.spyOn(toast, 'error').mockImplementation(() => {})
     const normal = route
     const recovery = gate([{ ...history('a')[0], session_id: 'a-committed-new', content: 'SERVER ACTIVE HISTORY' }])
@@ -261,16 +255,16 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
   })
 
   it('retains real B history and B suggestions after pending A new session succeeds', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({ id: 'a-new-session', project_id: 'a' }); const normal = route; route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
-    fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Choose B')); await until(() => has('B HISTORY KEEP') && has('B OWN SUGGESTION'))
+    fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Choose B')); await until(() => has('B HISTORY KEEP'))
     const before = suggestionRequests().length; snapshot('B real history before A completion'); session.settle(); await flush(); snapshot('A success after committed B')
-    expect(router.state.location.pathname).toBe('/project/b'); expect(has('B HISTORY KEEP')).toBe(true); expect(has('B OWN SUGGESTION')).toBe(true)
+    expect(router.state.location.pathname).toBe('/project/b'); expect(has('B HISTORY KEEP')).toBe(true); expect(suggestionRequests()).toHaveLength(0)
     expect(has('A OWN SUGGESTION')).toBe(false); expect(suggestionRequests()).toHaveLength(before)
   })
 
   it('blocks sending after recovery read fails and retries only the read without losing the draft', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const error = vi.spyOn(toast, 'error').mockImplementation(() => {})
     onTestFinished(() => error.mockRestore())
     const normal = route; let recover = false
@@ -289,8 +283,8 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
     fireEvent.click(screen.getByRole('button', { name: 'Retry' })); await flush()
     expect(has('Current chat could not be synced')).toBe(false)
     expect(error).not.toHaveBeenCalled()
-    expect(has('panel.welcome')).toBe(true)
-    expect(has('panel.suggestions')).toBe(true)
+    expect(screen.getByTestId('chat-empty-conversation')).toBeInTheDocument()
+    expect(has('panel.suggestions')).toBe(false)
     expect(screen.getByTestId('chat-input')).toHaveValue('Safe editable recovery draft')
     expect(screen.getByTestId('send-button')).toBeEnabled()
     expect(requests.filter(request => request.path.endsWith('/a/new'))).toHaveLength(1)
@@ -298,26 +292,26 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
   })
 
   it('does not notify the current project when a previous project finishes failed-creation recovery', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const error = vi.spyOn(toast, 'error').mockImplementation(() => {})
     onTestFinished(() => error.mockRestore())
     const recovery = gate(history('a')); const normal = route
     route = (path, body) => path === '/api/v1/chat/session/a/new' ? Promise.resolve(json({}, 500))
       : path === '/api/v1/chat/session/a/recent' ? recovery.promise : normal(path, body)
     fireEvent.click(newButton()); await until(() => requests.filter(request => request.path.endsWith('/a/recent')).length === 2)
-    fireEvent.click(screen.getByText('Choose B')); await until(() => has('B HISTORY KEEP') && has('B OWN SUGGESTION'))
+    fireEvent.click(screen.getByText('Choose B')); await until(() => has('B HISTORY KEEP'))
     recovery.settle(); await flush()
     expect(has('B HISTORY KEEP')).toBe(true)
-    expect(has('B OWN SUGGESTION')).toBe(true)
+    expect(suggestionRequests()).toHaveLength(0)
     expect(error).not.toHaveBeenCalled()
   })
 
-  it('retains current B suggestion presentation after pending A new session fails', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+  it('retains current B history without triggering suggestions after pending A new session fails', async () => {
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({}); const normal = route; route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
-    fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Choose B')); await until(() => has('B HISTORY KEEP') && has('B OWN SUGGESTION'))
+    fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Choose B')); await until(() => has('B HISTORY KEEP'))
     session.settle(500); await flush(); snapshot('A failure after committed B')
-    expect(has('B HISTORY KEEP')).toBe(true); expect(has('B OWN SUGGESTION')).toBe(true); expect(has('LOCAL FALLBACK')).toBe(false)
+    expect(has('B HISTORY KEEP')).toBe(true); expect(suggestionRequests()).toHaveLength(0); expect(has('LOCAL FALLBACK')).toBe(false)
   })
 
   it('does not repopulate old same-project history after new session succeeds during initial history load', async () => {
@@ -330,18 +324,18 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
   })
 
   it('control: actual old panel unmount and B replacement retain B after A completion', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({ id: 'a-new-session', project_id: 'a' }); const normal = route; route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
     fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Toggle chat')); fireEvent.click(screen.getByText('Choose B')); await flush()
-    fireEvent.click(screen.getByText('Toggle chat')); await until(() => has('B HISTORY KEEP') && has('B OWN SUGGESTION'))
+    fireEvent.click(screen.getByText('Toggle chat')); await until(() => has('B HISTORY KEEP'))
     const before = requests.length; session.settle(); await flush(); snapshot('old unmounted A completion with new B panel')
-    expect(has('B HISTORY KEEP')).toBe(true); expect(has('B OWN SUGGESTION')).toBe(true); expect(requests).toHaveLength(before)
+    expect(has('B HISTORY KEEP')).toBe(true); expect(suggestionRequests()).toHaveLength(0); expect(requests).toHaveLength(before)
   })
 
   it('does not abort or erase the actual B stream when pending A new session succeeds', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({ id: 'a-new-session', project_id: 'a' }); const normal = route; route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
-    fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Choose B')); await until(() => has('B HISTORY KEEP') && has('B OWN SUGGESTION'))
+    fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Choose B')); await until(() => has('B HISTORY KEEP'))
     fireEvent.change(screen.getByTestId('chat-input'), { target: { value: 'B owner message' } }); fireEvent.click(screen.getByTestId('send-button'))
     await until(() => has('B LIVE STREAM KEEP')); expect(streams).toHaveLength(1); expect(streams[0].aborted).toBe(false)
     snapshot('actual B stream before old A success'); session.settle(); await flush(); snapshot('actual B stream after old A success')
@@ -351,7 +345,7 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
 
 
   it('retains returned A history after A to B to A supersedes pending new session', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({ id: 'a-new-session', project_id: 'a' }); const normal = route
     route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
     fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Choose B')); await until(() => has('B HISTORY KEEP'))
@@ -360,30 +354,30 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
     fireEvent.click(screen.getByText('Choose A')); await until(() => has('A RETURNED HISTORY KEEP'))
     snapshot('returned A before old A completion'); session.settle(); await flush(); snapshot('returned A after old A completion')
     expect(router.state.location.pathname).toBe('/project/a'); expect(has('A RETURNED HISTORY KEEP')).toBe(true)
-    expect(has('A OWN SUGGESTION')).toBe(true); expect(requests.filter(x => x.path.endsWith('/a/new'))).toHaveLength(1)
+    expect(suggestionRequests()).toHaveLength(0); expect(requests.filter(x => x.path.endsWith('/a/new'))).toHaveLength(1)
   })
 
   it('does not request uncached A suggestions after actual old panel unmount', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     localStorage.removeItem('zenstory_suggestions_cache_a')
     const session = gate({ id: 'a-new-session', project_id: 'a' }); const normal = route
     route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
     fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Toggle chat')); fireEvent.click(screen.getByText('Choose B')); await flush()
-    fireEvent.click(screen.getByText('Toggle chat')); await until(() => has('B HISTORY KEEP') && has('B OWN SUGGESTION'))
+    fireEvent.click(screen.getByText('Toggle chat')); await until(() => has('B HISTORY KEEP'))
     const before = requests.length; snapshot('uncached actual unmount before A completion'); session.settle(); await flush(); snapshot('uncached actual unmount after A completion')
-    expect(has('B HISTORY KEEP')).toBe(true); expect(has('B OWN SUGGESTION')).toBe(true); expect(requests).toHaveLength(before)
-    expect(suggestionRequests().filter(x => (x.body as { project_id: string }).project_id === 'a')).toHaveLength(1)
+    expect(has('B HISTORY KEEP')).toBe(true); expect(suggestionRequests()).toHaveLength(0); expect(requests).toHaveLength(before)
+    expect(suggestionRequests()).toHaveLength(0)
   })
 
   it('control: obsolete A completion cannot settle a newer B history loader', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({ id: 'a-new-session', project_id: 'a' }); const bHistory = gate(history('b')); const normal = route
     route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : path === '/api/v1/chat/session/b/recent' ? bHistory.promise : normal(path, body)
     fireEvent.click(newButton()); await flush(); fireEvent.click(screen.getByText('Choose B')); await until(() => requests.some(x => x.path.endsWith('/b/recent')))
     expect((screen.getByTestId('chat-input') as HTMLTextAreaElement).disabled).toBe(true)
     session.settle(); await flush(); snapshot('obsolete A after B loader started')
     expect((screen.getByTestId('chat-input') as HTMLTextAreaElement).disabled).toBe(true)
-    bHistory.settle(); await until(() => has('B HISTORY KEEP') && has('B OWN SUGGESTION')); snapshot('current B loader settled')
+    bHistory.settle(); await until(() => has('B HISTORY KEEP')); snapshot('current B loader settled')
     expect((screen.getByTestId('chat-input') as HTMLTextAreaElement).disabled).toBe(false)
   })
 
@@ -393,18 +387,18 @@ describe.each([false, true])('actual mounted ChatPanel new session rootStrict=%s
     mount(strict); await until(() => requests.some(x => x.path.endsWith('/a/recent')) && Boolean(screen.queryByTitle('New session')))
     fireEvent.click(newButton()); await flush(); session.settle(500); await flush(); snapshot('failed creation with own history pending')
     expect((screen.getByTestId('chat-input') as HTMLTextAreaElement).disabled).toBe(true)
-    oldHistory.settle(); await until(() => has('A HISTORY KEEP') && has('LOCAL FALLBACK')); snapshot('own history recovers after failed creation')
+    oldHistory.settle(); await until(() => has('A HISTORY KEEP')); snapshot('own history recovers after failed creation')
     expect((screen.getByTestId('chat-input') as HTMLTextAreaElement).disabled).toBe(false)
     expect(requests.filter(x => x.path.endsWith('/a/new'))).toHaveLength(1)
   })
 
   it('control: current A new-session failure preserves history and ordinary retry succeeds', async () => {
-    mount(strict); await until(() => has('A HISTORY KEEP') && has('A OWN SUGGESTION'))
+    mount(strict); await until(() => has('A HISTORY KEEP'))
     const session = gate({}); const normal = route; route = (path, body) => path === '/api/v1/chat/session/a/new' ? session.promise : normal(path, body)
     fireEvent.click(newButton()); await flush(); session.settle(500); await flush(); snapshot('current A failure')
-    expect(has('A HISTORY KEEP')).toBe(true); expect(has('LOCAL FALLBACK')).toBe(true)
+    expect(has('A HISTORY KEEP')).toBe(true); expect(suggestionRequests()).toHaveLength(0)
     route = normal; fireEvent.click(newButton()); await flush(); snapshot('ordinary current A retry')
-    expect(has('A HISTORY KEEP')).toBe(false); expect(has('A OWN SUGGESTION')).toBe(true)
+    expect(has('A HISTORY KEEP')).toBe(false); expect(suggestionRequests()).toHaveLength(0)
     expect(requests.filter(x => x.path === '/api/v1/chat/session/a/new')).toHaveLength(2)
   })
 })

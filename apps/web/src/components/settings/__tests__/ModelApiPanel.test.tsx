@@ -8,6 +8,7 @@ const apiState = vi.hoisted(() => ({
   get: vi.fn(),
   update: vi.fn(),
   listModels: vi.fn(),
+  remove: vi.fn(),
 }));
 
 vi.mock("../../../lib/api", () => ({
@@ -15,6 +16,7 @@ vi.mock("../../../lib/api", () => ({
     getModelConnection: apiState.get,
     updateModelConnection: apiState.update,
     listConnectionModels: apiState.listModels,
+    deleteModelConnection: apiState.remove,
   },
 }));
 
@@ -120,9 +122,40 @@ describe("ModelApiPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "测试连接并获取模型" }));
     await screen.findByRole("option", { name: "deepseek-chat" });
     fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://other.example.com" } });
-    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "deepseek-chat" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存模型连接" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "测试连接并获取模型" })).toBeDisabled();
+  });
+
+  it("adds a distinct connection with explicit capabilities, then deletes only that entry", async () => {
+    const existing = {
+      id: "a", model: "demo", base_url: "https://first.example", provider: "first", api_key_set: true,
+      supports_tools: true, supports_vision: true,
+    };
+    const data = { ...existing, active_id: existing.id, profiles: [existing] };
+    apiState.get.mockResolvedValue(data);
+    apiState.update.mockImplementationOnce(async ({ api_key: _, ...request }) => {
+      const added = { ...request, id: "b", api_key_set: true };
+      return { ...added, active_id: added.id, profiles: [added, existing] };
+    });
+    apiState.remove.mockResolvedValueOnce(data);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ModelApiPanel /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "添加" }));
+    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://two.example/v1" } });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "test-key" } });
+    fireEvent.change(screen.getByLabelText("模型名称"), { target: { value: "vision-model" } });
+    fireEvent.click(screen.getByText("模型能力与上下文"));
+    fireEvent.change(screen.getByLabelText(/视觉理解/), { target: { value: "true" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存模型连接" }));
+    await screen.findByText("模型连接已保存。");
+    expect(apiState.update).toHaveBeenCalledWith(expect.objectContaining({
+      connection_id: "new", supports_vision: true, model: "vision-model",
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(apiState.remove).toHaveBeenCalledWith("b"));
+    expect(await screen.findByDisplayValue("demo")).toBeInTheDocument();
   });
 
   it("guards an unsaved key until saving succeeds, including a failed attempt", async () => {

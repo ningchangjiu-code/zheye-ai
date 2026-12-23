@@ -128,6 +128,37 @@ async def _post(client: AsyncClient, token: str, project: Project, message: str)
 
 
 @pytest.mark.asyncio
+async def test_separate_candidate_preserves_canon(client, db_session, shell_db, scripted):
+    user, token, project = await _login(client, db_session)
+    original = File(
+        project_id=project.id, user_id=user.id, title="守灯人", file_type="character",
+        content="守灯人的左手有旧伤。", file_metadata='{"folio_status":"canon"}',
+    )
+    db_session.add(original)
+    db_session.commit()
+    model = ScriptedModel(runs=[[
+        Reply(text="", tools=(("read_files", {"ids": [original.id]}),)),
+        Reply(text="", tools=(("create_file", {
+            "title": "守灯人候选动机", "file_type": "document", "metadata": {"folio_status": "candidate"},
+        }),)),
+        Reply(text="<file>\n左手旧伤可能与海难有关，尚未确认。\n</file>\n候选稿已另存。"),
+    ]])
+    patches = scripted(model)
+    with patches[0], patches[1], patches[2], patches[3]:
+        response = await _post(client, token, project, "保留守灯人的原始设定，单独建一份候选动机文档。")
+    events = _parse_sse(response.text)
+    assert any(name == "done" and data["file_mutated"] for name, data in events)
+    db_session.refresh(original)
+    assert original.content == "守灯人的左手有旧伤。"
+    assert json.loads(original.file_metadata)["folio_status"] == "canon"
+    candidate = db_session.exec(select(File).where(
+        File.project_id == project.id, File.title == "守灯人候选动机"
+    )).one()
+    assert "海难" in candidate.content
+    assert json.loads(candidate.file_metadata)["folio_status"] == "candidate"
+
+
+@pytest.mark.asyncio
 async def test_loop_author_material_source_is_copied_exactly_and_charged(
     client: AsyncClient, db_session: Session, shell_db, scripted
 ):

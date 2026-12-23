@@ -1,5 +1,7 @@
 {
   "panel": {
+    "conversation": "Cuộc trò chuyện",
+    "waitBeforeSwitch": "Chờ phản hồi hoàn tất trước khi chuyển.",
     "title": "Trợ lý AI",
     "processing": "Đang xử lý",
     "loadingHistory": "Đang tải cuộc trò chuyện…",
@@ -72,6 +74,19 @@
     "sessionListFailed": "Không thể tải các cuộc trò chuyện"
   },
   "input": {
+    "mentionEmpty": "Không có tài liệu phù hợp.",
+    "mentionListLabel": "Tài liệu tác phẩm",
+    "mentionLoadError": "Không tải được danh sách. Hãy thử lại.",
+    "mentionLoading": "Đang tải tài liệu",
+    "mentionSearchTitle": "Tham chiếu “{{query}}”",
+    "mentionTitle": "Tham chiếu tệp hoặc thư mục",
+    "openMaterial": "Mở “{{title}}”",
+    "referenceAlreadyAdded": "Đã thêm tài liệu này.",
+    "referenceCouldNotAdd": "Không thể thêm tài liệu.",
+    "referenceLimit": "Mỗi lần có thể tham chiếu tối đa 5 mục.",
+    "askSelection": "Thảo luận riêng",
+    "addNote": "Ghi chú",
+    "highlight": "Tô sáng",
     "placeholder": "Tiếp theo chúng ta sẽ viết hay sửa gì nào…",
     "placeholderWhileProcessing": "Đang viết… bạn cứ ghi sẵn ý tiếp theo ở đây",
     "placeholderQuotaExhausted": "Ghi sẵn ý tưởng của bạn ở đây để gửi sau…",

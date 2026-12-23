@@ -18,7 +18,6 @@ import { useProjectStreaming } from "../contexts/ProjectStreamingContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useMaterialLibraryContext } from "../contexts/MaterialLibraryContext";
 import { useMaterialAttachment } from "../contexts/MaterialAttachmentContext";
-import { useOptionalTextQuote } from "../contexts/TextQuoteContext";
 import { fileApi } from "../lib/api";
 import { toast } from "../lib/toast";
 import { logger } from "../lib/logger";
@@ -59,12 +58,11 @@ import type { EditorAnnotationRecord } from "./editor/editorAnnotations";
 export interface EditorProps {}
 
 const EditorComponent: React.FC<EditorProps> = () => {
-  const { t } = useTranslation(["editor", "common"]);
+  const { t, i18n } = useTranslation(["editor", "common"]);
   const queryClient = useContext(QueryClientContext);
   const { user } = useAuth();
   const currentUserId = user?.id ?? null;
   const { isMobile, switchToChat, focusChatInput } = useMobileLayout();
-  const { addQuote } = useOptionalTextQuote();
   const {
     selectedItem,
     currentProject,
@@ -219,11 +217,6 @@ const EditorComponent: React.FC<EditorProps> = () => {
       selectedText?: string;
       prompt: string;
     }) => {
-      // A selection discussion is quoted into the existing AI context first. The
-      // chat panel remains the sole owner of AgentRequest/SSE and billing.
-      if (params.selectedText && params.fileId) {
-        addQuote(params.selectedText, params.fileId, params.fileTitle || fileSync.editTitle);
-      }
       requestAgentUiAction?.({
         projectId: params.projectId,
         action: "selection_prompt",
@@ -233,9 +226,9 @@ const EditorComponent: React.FC<EditorProps> = () => {
         selectedText: params.selectedText,
         prompt: params.prompt,
       });
-      if (isMobile) switchToChat();
+      focusChatInput();
     },
-    [addQuote, fileSync.editTitle, isMobile, requestAgentUiAction, switchToChat],
+    [focusChatInput, requestAgentUiAction],
   );
 
   const handleSaveAnnotation = useCallback(
@@ -466,6 +459,13 @@ const EditorComponent: React.FC<EditorProps> = () => {
         newlyCreatedFileId === file.id ? () => setNewlyCreatedFileId(null) : undefined,
       onNaturalPolish: handleRequestNaturalPolish,
       onSelectionPrompt: handleSelectionPrompt,
+      onDiscussFile: () => {
+        if (isMaterialAttached(file.id) || addMaterial(file.id, fileSync.editTitle)) {
+          focusChatInput();
+        } else {
+          toast.info(i18n?.language?.startsWith("en") ? "Remove a reference to add another." : "引用已满，请先移除一项");
+        }
+      },
       onSaveAnnotation: handleSaveAnnotation,
       onDeleteAnnotation: handleDeleteAnnotation,
       diffReviewState: isInReviewMode ? diffReviewState : null,

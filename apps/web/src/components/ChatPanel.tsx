@@ -42,6 +42,8 @@ import { useChatStreaming } from "../hooks/useChatStreaming";
 import { dropProgressOnlyItems, trimFinishedThinkingItems } from "../lib/chatDisplayEvents";
 import { MessageList, type Message, type MessageStatusCard } from "./MessageList";
 import { MessageInput } from "./MessageInput";
+import { AttachmentReader, ChatUploadOverlay, type AttachmentTarget } from "./chat/ChatUploadTray";
+import { useChatUploads } from "./chat/useChatUploads";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { subscriptionQueryKeys } from "../lib/subscriptionApi";
 import { flushOpenEditor } from "../lib/editorSaveTracker";
@@ -51,6 +53,7 @@ import { fileApi } from "../lib/api";
 import { UndoBlockedContext, UndoneEditsContext } from "../lib/undoneEdits";
 import { ApiError } from "../lib/apiClient";
 import { toast } from "../lib/toast";
+import { buildUpgradeUrl, getUpgradePromptDefinition } from "../config/upgradeExperience";
 import { appendDraftForProject, useDraftPersistence } from "../hooks/useDraftPersistence";
 import { trackEvent } from "../lib/analytics";
 import { fetchAgentRunStatus } from "../lib/agentApi";
@@ -116,6 +119,18 @@ import {
 } from "./chat/ChatStatusBanners";
 import { SteeringUnseenNote } from "./chat/SteeringUnseenNote";
 import { ProjectContextInspector } from "./chat/ProjectContextInspector";
+import { createBranch, createNewSession, type ChatSession, type ConversationBranch } from "../lib/chatApi";
+import type { MessageListProps } from "./chat/messageTypes";
+
+function restoreReferences(references: Record<string, unknown> = {}) {
+  const { selected_text, selected_skill_ids, ...metadata } = references;
+  delete metadata.chat_upload_names;
+  return {
+    selected_text: typeof selected_text === "string" ? selected_text : undefined,
+    selected_skill_ids: Array.isArray(selected_skill_ids) ? selected_skill_ids.filter(id => typeof id === "string") : undefined,
+    metadata,
+  };
+}
 
 // eslint-disable-next-line react-refresh/only-export-components
 export { mergeEarlierHistoryMessages } from "./chat/chatHistoryHelpers";
@@ -166,6 +181,9 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const userId = user?.id ?? null;
+  const uploads = useChatUploads(currentProjectId, userId);
+  const { reset: resetUploads, clearSent: clearSentUploads } = uploads;
+  const pendingUploadIds = useRef<string[]>([]);
   const { isMobile, activePanel, chatFocusRequest, switchToEditor } =
     useMobileLayout();
   const { attachedFileIds, attachedLibraryMaterials, clearMaterials } = useMaterialAttachment();
@@ -371,6 +389,8 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   const clearUnseenSteeringRef = useRef<() => void>(() => {});
   const onHistoryReplaced = useCallback(() => {
     clearUnseenSteeringRef.current();
+    lastRetryRequestRef.current = null;
+    setLastRetryMeta(null);
   }, []);
 
   const history = useChatHistory({
@@ -425,6 +445,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     setSessionRecoveryError,
   ]);
 
+  const [attachment, setAttachment] = useState<AttachmentTarget>();
   const handleOpenFile = useCallback(
     (fileId: string, fileType: string, title: string) => {
       if (
@@ -432,6 +453,10 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         currentProject?.id !== currentProjectId ||
         currentProjectIdRef.current !== currentProjectId
       ) {
+        return;
+      }
+      if (fileType === "attachment" || fileType === "upload") {
+        setAttachment({ id: fileId, title, projectId: currentProjectId, directory: fileType === "upload" });
         return;
       }
       const typeMap: Record<string, FileType> = {
@@ -502,6 +527,10 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   );
 
   const finalizePendingContextClears = useCallback(() => {
+    if (pendingUploadIds.current.length) {
+      clearSentUploads(pendingUploadIds.current);
+      pendingUploadIds.current = [];
+    }
     if (pendingMaterialClearRef.current) {
       clearMaterials();
       pendingMaterialClearRef.current = false;
@@ -510,15 +539,17 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       clearQuotes();
       pendingQuoteClearRef.current = false;
     }
-  }, [clearMaterials, clearQuotes]);
+  }, [clearMaterials, clearQuotes, clearSentUploads]);
 
   const resetPendingContextClears = useCallback(() => {
+    pendingUploadIds.current = [];
     pendingMaterialClearRef.current = false;
     pendingQuoteClearRef.current = false;
   }, []);
 
   const onCompleteHandler = useCallback(
     async (completedSegments: MessageSegment[], completionMeta?: StreamCompletionMeta) => {
+      window.dispatchEvent(new Event("folio:conversations-changed"));
       // Every terminal outcome ends here once: this round no longer needs its pending record.
       if (pendingRunTokenRef.current) {
         clearPendingAgentRun(pendingRunTokenRef.current);
@@ -795,7 +826,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         returnBlockedMessageToInput();
         quotaState.reportQuotaBlockedSend(true);
       }
-      if (isAccountRunRefusal(code) || isNetworkQuotaRefusal(code)) {
+      if (isAccountRunRefusal(code) || isNetworkQuotaRefusal(code) || code === "ERR_VALIDATION_ERROR") {
         resetPendingContextClears();
         if (!blockedCandidateRef.current?.keepIfBusy && returnBlockedMessageToInput()) {
           lastRetryRequestRef.current = null;
@@ -958,6 +989,10 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       streamCallbacks.onWorkflowStopped(data);
     },
     onSessionStarted: (startedSessionId) => {
+      if (pendingUploadIds.current.length) {
+        clearSentUploads(pendingUploadIds.current);
+        pendingUploadIds.current = [];
+      }
       blockedCandidateRef.current = null;
       currentAgentSessionIdRef.current = startedSessionId;
       streamCallbacks.onSessionStarted(startedSessionId);
@@ -1187,6 +1222,8 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         return false;
       }
       sendLockRef.current = true;
+      const attachmentIds = request.metadata?.chat_attachment_ids;
+      pendingUploadIds.current = Array.isArray(attachmentIds) ? attachmentIds : [];
       setTimeout(() => {
         sendLockRef.current = false;
       }, 0);
@@ -1207,6 +1244,14 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
           id: userMessageId,
           role: "user",
           content: request.message,
+          references: {
+            ...request.metadata,
+            chat_upload_names: Object.fromEntries(
+              uploads.items.filter(item => item.parsed).map(item => [item.parsed!.id, item.file.name]),
+            ),
+            selected_text: request.selected_text,
+            selected_skill_ids: request.selected_skill_ids,
+          },
           timestamp: new Date(),
         };
         setMessages((prev) => [...prev, userMessage]);
@@ -1259,6 +1304,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       sessionRecoveryBlockedRef,
       setIsLoadingMoreHistory,
       startStream,
+      uploads.items,
       userId,
     ],
   );
@@ -1432,7 +1478,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       currentProjectId,
       isStreaming,
       quotes,
-      saveDraft,
       selectedItem?.id,
       selectedItem?.title,
       selectedItem?.type,
@@ -1451,6 +1496,71 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       setIsChatStreaming?.(false);
     };
   }, [setIsChatStreaming]);
+
+  const { runNewSession, setCurrentSessionTitle } = history;
+  const { setQuotaRefund } = quotaState;
+  const handleNewSession = useCallback((create?: () => Promise<ChatSession>) => {
+    cancelPendingDisconnectReconcile();
+    return runNewSession({
+      projectId: currentProjectId,
+      create,
+      setStarterProjectId,
+      resetSuggestionsForNewRound,
+      resetPendingContextClears: () => {
+        resetUploads();
+        resetPendingContextClears();
+      },
+      resetScrollState,
+      clearStreamItems,
+      clearMatchedSkills: () => setMatchedSkills([]),
+      resetStream: reset,
+      clearQuotaAndStop: () => {
+        setQuotaRefund(null);
+        setUserStop(null);
+      },
+      requestInitialSuggestions,
+    });
+  }, [cancelPendingDisconnectReconcile, runNewSession, currentProjectId, setStarterProjectId, resetUploads,
+    resetSuggestionsForNewRound, resetPendingContextClears, resetScrollState, clearStreamItems,
+    setMatchedSkills, reset, setQuotaRefund, setUserStop, requestInitialSuggestions]);
+
+  useEffect(() => {
+    const rename = (event: Event) => {
+      const session = (event as CustomEvent<ChatSession>).detail;
+      if (session.project_id === currentProjectId && session.id === currentAgentSessionIdRef.current) {
+        setCurrentSessionTitle(session.title);
+      }
+    };
+    window.addEventListener("folio:renamed", rename);
+    return () => window.removeEventListener("folio:renamed", rename);
+  }, [currentProjectId, setCurrentSessionTitle]);
+
+  const conversationAction = useCallback<NonNullable<MessageListProps["onConversationAction"]>>(
+    async (action, anchor, edited) => {
+      const sourceId = currentAgentSessionIdRef.current;
+      if (!currentProjectId || !sourceId || sendLockRef.current || isHistoryLoadBlockedRef.current ||
+          creatingSessionRef.current !== null || sessionRecoveryBlockedRef.current) return false;
+      const english = i18n?.language?.startsWith("en");
+      if (action === "continue") {
+        return handleSendMessage(english ? "Continue from where you left off." : "请从刚才停下的地方继续。", undefined,
+          undefined, { keepComposer: true });
+      }
+      const label = english ? "Branch" : "分支";
+      const title = `${label} · ${history.currentSessionTitle || edited || new Date().toLocaleString()}`.slice(0, 120);
+      let branch: ConversationBranch | undefined;
+      const id = await handleNewSession(async () => {
+        branch = await createBranch(currentProjectId, sourceId, anchor, action === "through" ? "through" : "retry", title);
+        return branch.session;
+      });
+      if (!id || currentProjectIdRef.current !== currentProjectId || currentAgentSessionIdRef.current !== id) return false;
+      if (action === "through") return true;
+      const message = edited || branch?.question;
+      if (!message) return false;
+      return startRound({ message, session_id: id, ...restoreReferences(branch?.references) }, { userBubble: true });
+    },
+    [currentProjectId, i18n?.language, history.currentSessionTitle, creatingSessionRef, sessionRecoveryBlockedRef,
+      handleSendMessage, handleNewSession, startRound],
+  );
 
   // Handle one-shot structured UI actions dispatched from the editor (e.g. 去AI味).
   const lastHandledUiActionIdRef = useRef<number | null>(null);
@@ -1510,8 +1620,20 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       has_selection: hasSelection,
     });
 
-    startRound(request, { userBubble: true });
+    if (pendingAgentUiAction.action === "selection_prompt") {
+      const label = i18n?.language?.startsWith("en") ? "Passage" : "选段";
+      const discussionTitle = `${label} · ${title || userMessage} · ${pendingAgentUiAction.selectedText?.slice(0, 24) || ""}`.slice(0, 120);
+      void handleNewSession(() => createNewSession(currentProjectId, discussionTitle)).then(id => {
+        if (id && currentProjectIdRef.current === currentProjectId && currentAgentSessionIdRef.current === id) {
+          startRound({ ...request, session_id: id }, { userBubble: true });
+        }
+      });
+      return;
+    }
+    startRound({ ...request, session_id: currentAgentSessionIdRef.current ?? undefined }, { userBubble: true });
   }, [
+    i18n?.language,
+    handleNewSession,
     pendingAgentUiAction,
     currentProjectId,
     consumeAgentUiAction,
@@ -1532,6 +1654,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       if (
         detail?.projectId !== currentProjectId ||
         !detail.sessionId ||
+        creatingSessionRef.current !== null ||
         !currentProjectId ||
         isStreaming ||
         isThinking ||
@@ -1544,15 +1667,16 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
       }
 
       cancelPendingDisconnectReconcile();
+      resetUploads();
       clearMaterials();
       clearQuotes();
       resetPendingContextClears();
       clearStreamItems();
       reset();
-      scroll.resetScrollState();
-      quotaState.setQuotaRefund(null);
-      quotaState.setUserStop(null);
-      void history.loadChatHistory(currentProjectId, false, {
+      resetScrollState();
+      setQuotaRefund(null);
+      setUserStop(null);
+      void loadChatHistory(currentProjectId, false, {
         id: detail.sessionId,
         title: detail.title ?? "",
       });
@@ -1562,19 +1686,21 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     return () => window.removeEventListener("folio:open-session", openSession);
   }, [
     cancelPendingDisconnectReconcile,
+    resetUploads,
     clearMaterials,
     clearQuotes,
     clearStreamItems,
+    creatingSessionRef,
     currentProjectId,
-    history.loadChatHistory,
+    loadChatHistory,
     isStreaming,
     isThinking,
     newChatPending,
-    quotaState.setQuotaRefund,
-    quotaState.setUserStop,
+    setQuotaRefund,
+    setUserStop,
     reset,
     resetPendingContextClears,
-    scroll.resetScrollState,
+    resetScrollState,
     t,
   ]);
 
@@ -1621,10 +1747,14 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
         entry: "retry_unanswered",
       });
       const firstMessage = messagesRef.current.every((item) => item.role === "user");
+      const refs = restoreReferences(message.references);
       startRound(
         {
+          ...refs,
+          session_id: currentAgentSessionIdRef.current ?? undefined,
           message: message.content,
           metadata: {
+            ...refs.metadata,
             retry_unanswered: true,
             ...(firstMessage ? { entry: "first_message" } : {}),
           },
@@ -1726,24 +1856,6 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
     [saveDraft, t],
   );
 
-  const handleNewSession = () => {
-    cancelPendingDisconnectReconcile();
-    return history.runNewSession({
-      projectId: currentProjectId,
-      setStarterProjectId: progressState.setStarterProjectId,
-      resetSuggestionsForNewRound,
-      resetPendingContextClears,
-      resetScrollState: scroll.resetScrollState,
-      clearStreamItems,
-      clearMatchedSkills: () => setMatchedSkills([]),
-      resetStream: reset,
-      clearQuotaAndStop: () => {
-        quotaState.setQuotaRefund(null);
-        quotaState.setUserStop(null);
-      },
-      requestInitialSuggestions,
-    });
-  };
 
   const stopAfterSavePendingRef = useRef(false);
   const stopRound = (): Promise<void> => {
@@ -1850,9 +1962,14 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
   return (
     <div
       ref={scroll.chatPanelRef}
-      className={`flex flex-col h-full bg-[hsl(var(--bg-rail))] overflow-hidden ${isMobile ? "pb-safe-or-2" : ""}`}
+      {...uploads.events}
+      className={`relative flex flex-col h-full bg-[hsl(var(--bg-rail))] overflow-hidden ${isMobile ? "pb-safe-or-2" : ""}`}
       style={{ maxHeight: "100%" }}
     >
+      {uploads.dragging && <ChatUploadOverlay />}
+      {attachment?.projectId === currentProjectId && (
+        <AttachmentReader key={attachment.id} target={attachment} onClose={() => setAttachment(undefined)} />
+      )}
       <ChatPanelHeader
         headerRef={scroll.headerRef}
         isMobile={isMobile}
@@ -1891,7 +2008,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
             ) : messages.length === 0 &&
               !isStreaming &&
               !isThinking &&
-              !(error && retryable) &&
+              !error &&
               history.sessionRecoveryError !== currentProjectId ? (
               <div className="min-h-[18vh]" data-testid="chat-empty-conversation" />
             ) : (
@@ -1908,6 +2025,8 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
                     <MessageList
                       ref={scroll.messageListRef}
                       messages={messages}
+                      onConversationAction={conversationAction}
+                      actionsBusy={isHistoryLoadBlocked || history.isLoadingHistory || quotaNotes.aiSendBlocked}
                       streamRenderItems={streamRenderItems}
                       onIterationAssistAction={handleIterationAssistAction}
                       nextStepsBlocked={false}
@@ -1933,8 +2052,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
                 )}
 
                 {error &&
-                  !backgroundReconciling &&
-                  !(quotaNotes.isAiQuotaLimit && quotaNotes.aiSendBlocked) && (
+                  !backgroundReconciling && (
                   <ChatStreamErrorCard
                     error={error}
                     errorCode={errorCode}
@@ -1946,7 +2064,10 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
                     isMobile={isMobile}
                     onRetry={handleRetry}
                     onQuickDraftAction={handleIterationAssistAction}
-                    onOpenUpgradeModal={() => undefined}
+                    onOpenUpgradeModal={() => {
+                      const prompt = getUpgradePromptDefinition("chat_quota_blocked");
+                      window.location.assign(buildUpgradeUrl(prompt.billingPath, prompt.source));
+                    }}
                   />
                 )}
 
@@ -2040,6 +2161,8 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = () => {
           className={`mx-auto w-full max-w-[52rem] ${isMobile ? "px-2 py-2" : `px-3 py-2 ${scroll.inputPanelHeight !== null ? "flex-1 min-h-0" : ""}`}`}
         >
           <MessageInput
+            uploads={uploads}
+            modelSessionId={currentAgentSessionIdRef.current ?? sessionId}
             projectId={currentProjectId}
             focusRequest={!isMobile || activePanel === "chat" ? chatFocusRequest : 0}
             onSend={handleSendMessage}

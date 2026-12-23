@@ -11,7 +11,7 @@ if not exist .folio.env (
  powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $db=[guid]::NewGuid().ToString('N');$jwt=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N');@( ('FOLIO_DB_PASSWORD='+$db), ('JWT_SECRET_KEY='+$jwt) ) | Set-Content -Encoding Ascii -LiteralPath .folio.env"
  if errorlevel 1 goto failed
 )
-powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop';$key=Read-Host 'DeepSeek API key (hidden, optional for manual writing)' -AsSecureString; $env:DEEPSEEK_API_KEY=[Net.NetworkCredential]::new('',$key).Password; docker compose --env-file .folio.env -f compose.folio.yml up -d --build --wait;exit $LASTEXITCODE"
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop';$key=Read-Host 'DeepSeek API key (hidden, press Enter to configure in chat later)' -AsSecureString; $env:DEEPSEEK_API_KEY=[Net.NetworkCredential]::new('',$key).Password; docker compose --env-file .folio.env -f compose.folio.yml up -d --build --wait;exit $LASTEXITCODE"
 if errorlevel 1 goto failed
 docker compose --env-file .folio.env -f compose.folio.yml exec server python scripts/folio_init.py
 if errorlevel 1 goto failed

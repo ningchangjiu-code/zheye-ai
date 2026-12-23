@@ -625,6 +625,7 @@ def build_run_input(
     *,
     pending_steering: list[str] | None = None,
     user_message: str = "",
+    images: list[str] | None = None,
     initial_steering: MessageList | None = None,
     agent_directive: str = "",
 ) -> list[Any]:
@@ -633,7 +634,11 @@ def build_run_input(
     for content in pending_steering or ():
         if content:
             items.append({"role": "user", "content": content})
-    if user_message:
+    if user_message and images:
+        parts = [{"type": "input_text", "text": user_message}]
+        parts.extend({"type": "input_image", "image_url": data_url} for data_url in images)
+        items.append({"role": "user", "content": parts})
+    elif user_message:
         items.append({"role": "user", "content": user_message})
     if initial_steering:
         items.extend(initial_steering)
@@ -968,6 +973,7 @@ async def run_native_streaming_agent(
             base_items,
             pending_steering=delivered_steering,
             user_message=str(state.get("user_message") or ""),
+            images=None if continuing else req_ctx.chat_images,
             initial_steering=initial_steering,
             agent_directive=agent_directive,
         )

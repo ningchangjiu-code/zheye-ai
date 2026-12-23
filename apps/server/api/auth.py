@@ -49,14 +49,20 @@ from services.core.registration_email_policy import ensure_registration_email_al
 from services.features import password_reset_service
 from services.features.activation_event_service import activation_event_service
 from services.features.model_preference_service import (
-    api_key_hint,
+    ModelOption,
     decrypt_api_key,
-    encrypt_api_key,
+    invalid_model,
+    model_options,
+    profile_for_edit,
+    save_profile,
+    saved_profiles,
+    store_profiles,
     validate_base_url,
 )
 from services.features.model_preference_service import (
     get_or_create as get_model_preference,
 )
+from services.features.model_transport import account_http_client
 from services.features.registration_recovery_service import correct_registration_email
 from services.features.user_preference_service import get_ui_language, normalize_ui_language, set_ui_language
 from services.features.verification_service import clear_registration_verification, send_verification_code
@@ -990,6 +996,9 @@ class UpdateUserPreferencesRequest(BaseModel):
 
 
 class ModelConnectionResponse(BaseModel):
+    active_id: str | None
+    profiles: list[ModelOption]
+    deployed: list[ModelOption]
     provider: str | None
     base_url: str | None
     model: str | None
@@ -999,6 +1008,10 @@ class ModelConnectionResponse(BaseModel):
 
 
 class UpdateModelConnectionRequest(BaseModel):
+    connection_id: str | None = Field(default=None, max_length=64)
+    supports_tools: bool | None = None
+    supports_vision: bool | None = None
+    context_window: int | None = Field(default=None, ge=8192, le=10_000_000)
     provider: str = Field(min_length=1, max_length=64)
     base_url: str = Field(min_length=1, max_length=500)
     model: str = Field(min_length=1, max_length=200)
@@ -1007,6 +1020,7 @@ class UpdateModelConnectionRequest(BaseModel):
 
 
 class ListConnectionModelsRequest(BaseModel):
+    connection_id: str | None = Field(default=None, max_length=64)
     base_url: str = Field(min_length=1, max_length=500)
     api_key: str | None = Field(default=None, max_length=4096)
 
@@ -1016,7 +1030,11 @@ class ConnectionModelsResponse(BaseModel):
 
 
 def _model_connection_response(preference: UserPreference) -> ModelConnectionResponse:
+    profiles, deployed = model_options(preference)
     return ModelConnectionResponse(
+        profiles=profiles,
+        deployed=deployed,
+        active_id=profiles[0].id if profiles else None,
         provider=preference.model_provider,
         base_url=preference.model_base_url,
         model=preference.model_name,
@@ -1032,15 +1050,22 @@ def get_current_model_connection(
     session: Session = Depends(get_session),
 ):
     preference = session.get(UserPreference, current_user.id)
-    if preference is None:
-        return ModelConnectionResponse(
-            provider=None,
-            base_url=None,
-            model=None,
-            api_key_set=False,
-            api_key_hint=None,
-            updated_at=None,
-        )
+    return _model_connection_response(preference or UserPreference(user_id=current_user.id))
+
+
+@router.delete("/me/model-connection/{connection_id}", response_model=ModelConnectionResponse)
+def delete_model_connection(
+    connection_id: str,
+    current_user: User = Depends(get_current_active_user),
+    session: Session = Depends(get_session),
+):
+    preference = get_model_preference(session, current_user.id)
+    profiles = saved_profiles(preference)
+    if not any(profile.id == connection_id for profile in profiles):
+        raise invalid_model("该模型已被删除或变更，请刷新配置。")
+    store_profiles(preference, [profile for profile in profiles if profile.id != connection_id])
+    session.commit()
+    session.refresh(preference)
     return _model_connection_response(preference)
 
 
@@ -1067,41 +1092,14 @@ def update_current_model_connection(
             detail="provider and model are required",
         )
     preference = get_model_preference(session, current_user.id)
-    if (
-        preference.model_api_key_ciphertext
-        and preference.model_base_url != base_url
-        and not request.clear_api_key
-        and not request.api_key
-    ):
+    try:
+        save_profile(preference, request, base_url, provider, model)
+    except RuntimeError as exc:
         raise APIException(
-            error_code=ErrorCode.VALIDATION_ERROR,
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Enter a new API key or clear the saved key when changing the endpoint.",
-        )
-    preference.model_provider = provider
-    preference.model_base_url = base_url
-    preference.model_name = model
-    if request.clear_api_key:
-        preference.model_api_key_ciphertext = None
-        preference.model_api_key_hint = None
-    elif request.api_key is not None:
-        api_key = request.api_key.strip()
-        if not api_key:
-            raise APIException(
-                error_code=ErrorCode.VALIDATION_ERROR,
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="api_key cannot be empty",
-            )
-        try:
-            preference.model_api_key_ciphertext = encrypt_api_key(api_key)
-        except RuntimeError as exc:
-            raise APIException(
-                error_code=ErrorCode.SERVICE_UNAVAILABLE,
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=str(exc),
-            ) from exc
-        preference.model_api_key_hint = api_key_hint(api_key)
-    preference.updated_at = utcnow()
+            error_code=ErrorCode.SERVICE_UNAVAILABLE,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     session.add(preference)
     session.commit()
     session.refresh(preference)
@@ -1132,8 +1130,9 @@ async def list_current_model_connection_models(
     api_key = (request.api_key or "").strip()
     if not api_key:
         preference = session.get(UserPreference, current_user.id)
-        if preference and preference.model_base_url == base_url:
-            api_key = decrypt_api_key(preference.model_api_key_ciphertext) or ""
+        profile = profile_for_edit(saved_profiles(preference), request.connection_id)
+        if profile and profile.base_url == base_url:
+            api_key = decrypt_api_key(profile.key_ciphertext) or ""
     if not api_key:
         raise APIException(
             error_code=ErrorCode.VALIDATION_ERROR,
@@ -1141,7 +1140,10 @@ async def list_current_model_connection_models(
             detail="Enter an API key or save one before testing this connection.",
         )
 
-    client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=15.0, max_retries=0)
+    client = AsyncOpenAI(
+        base_url=base_url, api_key=api_key, timeout=15.0, max_retries=0,
+        http_client=account_http_client(base_url),
+    )
     try:
         response = await client.models.list()
         models = list(dict.fromkeys(

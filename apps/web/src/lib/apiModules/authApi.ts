@@ -18,6 +18,10 @@ export const authApi = {
     return api.put<ModelConnectionPreferences>("/api/auth/me/model-connection", data);
   },
 
+  deleteModelConnection: async (id: string) => {
+    return api.delete<ModelConnectionPreferences>(`/api/auth/me/model-connection/${encodeURIComponent(id)}`);
+  },
+
   listConnectionModels: async (data: ListConnectionModelsRequest) => {
     return api.post<ConnectionModelsResponse>("/api/auth/me/model-connection/models", data);
   },
@@ -110,7 +114,23 @@ export const authApi = {
   },
 };
 
+export interface ModelOption {
+  id: string;
+  provider: string;
+  model: string;
+  base_url: string | null;
+  api_key_set: boolean;
+  api_key_hint: string | null;
+  supports_tools: boolean;
+  supports_vision: boolean;
+  reasoning_efforts: string[];
+  context_window: number | null;
+}
+
 export interface ModelConnectionPreferences {
+  active_id?: string | null;
+  profiles?: ModelOption[];
+  deployed?: ModelOption[];
   provider: string | null;
   base_url: string | null;
   model: string | null;
@@ -120,6 +140,10 @@ export interface ModelConnectionPreferences {
 }
 
 export interface UpdateModelConnectionPreferences {
+  connection_id?: string;
+  supports_tools?: boolean;
+  supports_vision?: boolean;
+  context_window?: number;
   provider: string;
   base_url: string;
   model: string;
@@ -128,6 +152,7 @@ export interface UpdateModelConnectionPreferences {
 }
 
 export interface ListConnectionModelsRequest {
+  connection_id?: string;
   base_url: string;
   api_key?: string;
 }

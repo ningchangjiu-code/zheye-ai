@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Check, CirclePlus, GitBranch, Link2, Network, Trash2, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProject } from "../contexts/ProjectContext";
+import { useMobileLayout } from "../contexts/MobileLayoutContext";
 import type { FileTreeNode, TreeNodeType } from "../types";
 import { fileApi } from "../lib/api";
 
@@ -90,14 +91,19 @@ function RelationshipGraph({ artifacts, onOpen }: { artifacts: StoryArtifact[]; 
 }
 
 export function StoryIntelligencePanel() {
-  const { currentProjectId, setSelectedItem } = useProject();
+  const { currentProjectId, setSelectedItem, triggerFileTreeRefresh, fileTreeVersion } = useProject();
+  const { switchToEditor } = useMobileLayout();
+  const openArtifact = ({ node }: StoryArtifact) => {
+    setSelectedItem({ id: node.id, title: node.title, type: node.file_type as TreeNodeType });
+    switchToEditor();
+  };
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<StoryArtifactKind | "all">("all");
   const [view, setView] = useState<StoryView>("list");
   const [showForm, setShowForm] = useState(false);
   const [draft, setDraft] = useState({ title: "", kind: "event" as StoryArtifactKind, summary: "", date: "", chapter: "", from: "", to: "" });
   const tree = useQuery({
-    queryKey: ["folio-story-intelligence", currentProjectId],
+    queryKey: ["folio-story-intelligence", currentProjectId, fileTreeVersion],
     queryFn: () => fileApi.getTree(currentProjectId!).then((response) => response.tree),
     enabled: Boolean(currentProjectId),
     staleTime: 10_000,
@@ -107,7 +113,10 @@ export function StoryIntelligencePanel() {
     const filtered = filter === "all" ? artifacts : artifacts.filter((item) => item.kind === filter);
     return [...filtered].sort((a, b) => `${a.date}|${a.chapter}|${a.node.title}`.localeCompare(`${b.date}|${b.chapter}|${b.node.title}`, "zh-CN"));
   }, [artifacts, filter]);
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["folio-story-intelligence", currentProjectId] });
+  const invalidate = () => {
+    triggerFileTreeRefresh();
+    return queryClient.invalidateQueries({ queryKey: ["folio-story-intelligence", currentProjectId], refetchType: "none" });
+  };
   const createMutation = useMutation({
     mutationFn: async () => {
       if (!currentProjectId || !draft.title.trim()) throw new Error("请填写标题");
@@ -123,7 +132,7 @@ export function StoryIntelligencePanel() {
   });
   const updateMutation = useMutation({
     mutationFn: async ({ item, state }: { item: StoryArtifact; state: StoryArtifactState }) => {
-      const metadata = { ...(item.node.metadata ?? {}), story_intelligence: { kind: item.kind, state, summary: item.summary, date: item.date, chapter: item.chapter, from: item.from, to: item.to } };
+      const metadata = { story_intelligence: { kind: item.kind, state, summary: item.summary, date: item.date, chapter: item.chapter, from: item.from, to: item.to } };
       return fileApi.update(item.node.id, { metadata }, { includeContent: false });
     },
     onSuccess: invalidate,
@@ -149,16 +158,17 @@ export function StoryIntelligencePanel() {
         <div className="fy-story-form-row"><input autoFocus required aria-label="线索标题" placeholder="标题" value={draft.title} onChange={(event) => setDraft((value) => ({ ...value, title: event.target.value }))} /><select aria-label="线索类型" value={draft.kind} onChange={(event) => setDraft((value) => ({ ...value, kind: event.target.value as StoryArtifactKind }))}><option value="event">事件</option><option value="thread">伏笔</option><option value="relationship">关系</option></select></div>
         <textarea aria-label="线索说明" placeholder="说明或待解决的问题" rows={3} value={draft.summary} onChange={(event) => setDraft((value) => ({ ...value, summary: event.target.value }))} />
         <div className="fy-story-form-row"><input aria-label="时间" placeholder="时间（可选）" value={draft.date} onChange={(event) => setDraft((value) => ({ ...value, date: event.target.value }))} /><input aria-label="章节" placeholder="章节（可选）" value={draft.chapter} onChange={(event) => setDraft((value) => ({ ...value, chapter: event.target.value }))} /></div>
-        {draft.kind === "relationship" && <div className="fy-story-form-row"><input aria-label="关系起点" placeholder="人物 A" value={draft.from} onChange={(event) => setDraft((value) => ({ ...value, from: event.target.value }))} /><input aria-label="关系终点" placeholder="人物 B" value={draft.to} onChange={(event) => setDraft((value) => ({ ...value, to: event.target.value }))} /></div>}
+        {draft.kind === "relationship" && <div className="fy-story-form-row"><input required aria-label="关系起点" placeholder="人物 A" value={draft.from} onChange={(event) => setDraft((value) => ({ ...value, from: event.target.value }))} /><input required aria-label="关系终点" placeholder="人物 B" value={draft.to} onChange={(event) => setDraft((value) => ({ ...value, to: event.target.value }))} /></div>}
         <div className="fy-story-form-actions"><button type="button" onClick={() => setShowForm(false)}><X size={14} />取消</button><button type="submit" disabled={createMutation.isPending}>{createMutation.isPending ? "保存中…" : "保存线索"}</button></div>
         {createMutation.error && <p className="fy-story-error" role="alert">保存失败，请稍后重试</p>}
       </form>}
       {tree.isLoading && <p className="fy-panel-empty" role="status">正在读取作品线索…</p>}
+      {(updateMutation.error || deleteMutation.error) && <p className="fy-story-error" role="alert">线索更新失败，请重试</p>}
       {tree.error && <p className="fy-panel-empty" role="alert">读取失败，请刷新后重试</p>}
       {view === "list" && !tree.isLoading && !tree.error && visible.length === 0 && <p className="fy-panel-empty">还没有{filter === "all" ? "线索" : kindLabel[filter]}。可以手动记录，也可以让 AI 在整理资料时创建。</p>}
-      {view === "graph" && !tree.isLoading && !tree.error && <RelationshipGraph artifacts={artifacts} onOpen={(item) => setSelectedItem({ id: item.node.id, title: item.node.title, type: item.node.file_type as TreeNodeType })} />}
+      {view === "graph" && !tree.isLoading && !tree.error && <RelationshipGraph artifacts={artifacts} onOpen={openArtifact} />}
       {view === "timeline" && !tree.isLoading && !tree.error && <div className="fy-story-timeline">
-        {visible.length === 0 ? <p className="fy-panel-empty">还没有带时间或章节信息的记录。</p> : visible.map((item) => <button type="button" className="fy-story-timeline-row" key={item.node.id} onClick={() => setSelectedItem({ id: item.node.id, title: item.node.title, type: item.node.file_type as TreeNodeType })}>
+        {visible.length === 0 ? <p className="fy-panel-empty">还没有带时间或章节信息的记录。</p> : visible.map((item) => <button type="button" className="fy-story-timeline-row" key={item.node.id} onClick={() => openArtifact(item)}>
           <span className="fy-story-timeline-marker" aria-hidden="true" />
           <span><strong>{item.node.title}</strong><small>{item.chapter || "未标注章节"}{item.date ? ` · ${item.date}` : ""}</small></span>
           <em className={item.state === "resolved" ? "is-resolved" : ""}>{item.state === "resolved" ? "已回收" : kindLabel[item.kind]}</em>
@@ -166,8 +176,8 @@ export function StoryIntelligencePanel() {
       </div>}
       {view === "list" && <div className="fy-story-list">
         {visible.map((item) => <article className={`fy-story-item${item.state === "resolved" ? " is-resolved" : ""}`} key={item.node.id}>
-          <button type="button" className="fy-story-item-main" onClick={() => setSelectedItem({ id: item.node.id, title: item.node.title, type: item.node.file_type as TreeNodeType })}><span className="fy-story-item-title">{item.node.title}</span><span className="fy-story-item-meta">{kindLabel[item.kind]}{item.chapter ? ` · ${item.chapter}` : ""}{item.date ? ` · ${item.date}` : ""}</span>{item.kind === "relationship" && (item.from || item.to) && <span className="fy-story-item-link"><Link2 size={13} />{item.from || "?"} ↔ {item.to || "?"}</span>}{item.summary && <span className="fy-story-item-summary">{item.summary}</span>}</button>
-          <div className="fy-story-item-actions"><button type="button" aria-label={item.state === "resolved" ? "标为未解决" : "标为已解决"} title={item.state === "resolved" ? "标为未解决" : "标为已解决"} onClick={() => updateMutation.mutate({ item, state: item.state === "resolved" ? "open" : "resolved" })}>{item.state === "resolved" ? <Network size={14} /> : <Check size={14} />}</button><button type="button" aria-label="删除线索" title="删除线索" onClick={() => deleteMutation.mutate(item)}><Trash2 size={14} /></button></div>
+          <button type="button" className="fy-story-item-main" onClick={() => openArtifact(item)}><span className="fy-story-item-title">{item.node.title}</span><span className="fy-story-item-meta">{kindLabel[item.kind]}{item.chapter ? ` · ${item.chapter}` : ""}{item.date ? ` · ${item.date}` : ""}</span>{item.kind === "relationship" && (item.from || item.to) && <span className="fy-story-item-link"><Link2 size={13} />{item.from || "?"} ↔ {item.to || "?"}</span>}{item.summary && <span className="fy-story-item-summary">{item.summary}</span>}</button>
+          <div className="fy-story-item-actions"><button type="button" aria-label={item.state === "resolved" ? "标为未解决" : "标为已解决"} title={item.state === "resolved" ? "标为未解决" : "标为已解决"} disabled={updateMutation.isPending || deleteMutation.isPending} onClick={() => updateMutation.mutate({ item, state: item.state === "resolved" ? "open" : "resolved" })}>{item.state === "resolved" ? <Network size={14} /> : <Check size={14} />}</button><button type="button" aria-label="删除线索" title="删除线索" disabled={updateMutation.isPending || deleteMutation.isPending} onClick={() => deleteMutation.mutate(item)}><Trash2 size={14} /></button></div>
         </article>)}
       </div>}
     </section>

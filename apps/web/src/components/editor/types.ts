@@ -103,6 +103,7 @@ export interface SimpleEditorProps {
   onNaturalPolish?: (params: NaturalPolishRequestParams) => void;
   /** A direct question or edit request sent through ChatPanel's normal AgentRequest/SSE path. */
   onSelectionPrompt?: (params: SelectionAgentRequestParams) => void;
+  onDiscussFile?: () => void;
   onSaveAnnotation?: (annotation: EditorAnnotationRecord) => Promise<void>;
   onDeleteAnnotation?: (annotationId: string) => Promise<void>;
   /** Focus and select the title field once on mount/open for freshly created files (desktop only). */

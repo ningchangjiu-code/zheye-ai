@@ -181,6 +181,7 @@ class MessageManager:
         """
         self.project_id = project_id
         self.user_id = user_id
+        self.user_references: dict[str, Any] = {}
         self.last_saved_assistant_created_at: datetime | None = None
 
     async def save_messages(
@@ -370,6 +371,10 @@ class MessageManager:
                 session_id=chat_session.id,
                 role="user",
                 content=user_message,
+                message_metadata=(
+                    json_module.dumps({"references": self.user_references}, ensure_ascii=False)
+                    if self.user_references else None
+                ),
                 **({"created_at": user_created_at} if user_created_at else {}),
             )
             session.add(user_chat_message)

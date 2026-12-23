@@ -19,11 +19,13 @@ import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../contexts/AuthContext";
 import { useProject } from "../contexts/ProjectContext";
+import { useMobileLayout } from "../contexts/MobileLayoutContext";
 import type { FileTreeNode, TreeNodeType } from "../types";
 import { fileApi } from "../lib/api";
 import { StoryIntelligencePanel } from "./StoryIntelligencePanel";
 
 export function WorkbenchDocumentTabs() {
+  const { switchToEditor } = useMobileLayout();
   const { user } = useAuth();
   const { currentProjectId, selectedItem, setSelectedItem } = useProject();
   const key = `folio-document-tabs:${user?.id ?? "guest"}:${currentProjectId ?? ""}`;
@@ -101,10 +103,14 @@ export function WorkbenchDocumentTabs() {
     if (!tab) return;
     if (!recordHistory) isNavigatingRef.current = true;
     setSelectedItem({ id: tab.id, type: tab.type, title: tab.title });
-  }, [setSelectedItem]);
+    switchToEditor();
+  }, [setSelectedItem, switchToEditor]);
 
   const moveHistory = useCallback((direction: -1 | 1) => {
-    const nextIndex = historyIndexRef.current + direction;
+    let nextIndex = historyIndexRef.current + direction;
+    while (historyRef.current[nextIndex] && !tabsRef.current.some((tab) => tab.id === historyRef.current[nextIndex])) {
+      nextIndex += direction;
+    }
     const target = historyRef.current[nextIndex];
     if (!target || !tabsRef.current.some((tab) => tab.id === target)) return;
     historyIndexRef.current = nextIndex;
@@ -122,11 +128,13 @@ export function WorkbenchDocumentTabs() {
       if (replacement) setSelectedItem(replacement);
       else setSelectedItem(null);
     }
+    const removedBefore = historyRef.current.slice(0, historyIndexRef.current + 1).filter((entry) => entry === id).length;
     historyRef.current = historyRef.current.filter((entry) => entry !== id);
-    historyIndexRef.current = Math.min(historyIndexRef.current, historyRef.current.length - 1);
+    historyIndexRef.current -= removedBefore;
     setHistoryState({ position: historyIndexRef.current, length: historyRef.current.length });
   }, [selectedItem?.id, setSelectedItem]);
 
+  if (tabs.length < 2) return null;
   return (
     <div className="fy-document-tabs" aria-label="已打开的文档">
       <div className="fy-history-controls">
@@ -165,7 +173,7 @@ function ReaderPreview() {
   const [liveDraft, setLiveDraft] = useState<{ id: string; title: string; content: string } | null>(null);
   const [width, setWidth] = useState(375);
   const [fontSize, setFontSize] = useState(17);
-  const [night, setNight] = useState(false);
+  const [night, setNight] = useState(() => document.documentElement.classList.contains("dark"));
   const fileId = selectedItem?.type === "folder" ? null : selectedItem?.id ?? null;
   const query = useQuery({
     queryKey: ["folio-reader-file", currentProjectId, fileId, editorRefreshVersion],
@@ -178,13 +186,14 @@ function ReaderPreview() {
   useEffect(() => {
     const receiveDraft = (event: Event) => {
       const detail = (event as CustomEvent<{ fileId: string; title?: string; content: string }>).detail;
-      if (detail?.fileId && typeof detail.content === "string") {
+      if (detail?.fileId && detail.fileId === fileId && typeof detail.content === "string") {
         setLiveDraft({ id: detail.fileId, title: detail.title ?? "", content: detail.content });
       }
     };
     window.addEventListener("folio:editor-content", receiveDraft);
+    window.dispatchEvent(new Event("folio:request-preview"));
     return () => window.removeEventListener("folio:editor-content", receiveDraft);
-  }, []);
+  }, [fileId]);
 
   const file = query.data;
   const content = liveDraft?.id === fileId ? liveDraft.content : file?.content ?? "";
@@ -210,11 +219,10 @@ function ReaderPreview() {
       <div className="fy-phone-preview-wrap">
         <article className="fy-phone-preview" style={{ width: `${reading.width}px`, fontSize: `${reading.fontSize}px` }}>
           <div className="fy-phone-status" aria-hidden="true"><span>9:41</span><span>•••</span></div>
-          {query.isLoading ? <p className="fy-preview-state" role="status">正在读取已保存正文…</p> : query.error ? <p className="fy-preview-state" role="alert">预览读取失败</p> : !fileId ? <p className="fy-preview-state">从左侧打开一份正文以预览</p> : (
+          {liveDraft?.id !== fileId && query.isLoading ? <p className="fy-preview-state" role="status">正在读取已保存正文…</p> : liveDraft?.id !== fileId && query.error ? <p className="fy-preview-state" role="alert">预览读取失败 <button type="button" onClick={() => void query.refetch()}>重试</button></p> : !fileId ? <p className="fy-preview-state">从左侧打开一份正文以预览</p> : (
             <>
               <h2>{title}</h2>
-              <div className="fy-phone-prose"><ReactMarkdown remarkPlugins={[remarkGfm]}>{content || "\u3000"}</ReactMarkdown></div>
-              <footer>— 完 —</footer>
+              <div className="fy-phone-prose"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({alt}) => alt || null }}>{content || "\u3000"}</ReactMarkdown></div>
             </>
           )}
         </article>
@@ -224,16 +232,17 @@ function ReaderPreview() {
 }
 
 function ProjectReferences({ type }: { type: Exclude<RightPanelView, "ai" | "preview" | "history"> }) {
-  const { currentProjectId, setSelectedItem } = useProject();
+  const { currentProjectId, setSelectedItem, fileTreeVersion } = useProject();
+  const { switchToEditor } = useMobileLayout();
   const tree = useQuery({
-    queryKey: ["folio-panel-tree", currentProjectId],
+    queryKey: ["folio-panel-tree", currentProjectId, fileTreeVersion],
     queryFn: () => fileApi.getTree(currentProjectId!).then((response) => response.tree),
     enabled: Boolean(currentProjectId),
   });
   const copy = {
     characters: { title: "人物资料", types: ["character"], empty: "作品中还没有人物资料" },
     world: { title: "故事设定", types: ["lore"], empty: "作品中还没有设定资料" },
-    notes: { title: "创作笔记", types: ["snippet", "material"], empty: "作品中还没有创作笔记" },
+    notes: { title: "创作笔记", types: ["snippet", "material", "document"], empty: "作品中还没有创作笔记" },
     plot: { title: "剧情与伏笔", types: ["outline"], empty: "作品中还没有剧情资料" },
   }[type];
   const entries = useMemo(() => flattenTree(tree.data ?? []).filter((node) => copy.types.includes(node.file_type)), [copy.types, tree.data]);
@@ -244,7 +253,10 @@ function ProjectReferences({ type }: { type: Exclude<RightPanelView, "ai" | "pre
       {tree.isLoading && <p role="status">正在读取资料…</p>}
       {tree.error && <p role="alert">资料读取失败</p>}
       {!tree.isLoading && !tree.error && entries.length === 0 && <p className="fy-panel-empty">{copy.empty}</p>}
-      {entries.map((entry) => <button key={entry.id} type="button" className="fy-reference-row" onClick={() => setSelectedItem({ id: entry.id, title: entry.title, type: entry.file_type as TreeNodeType })}>
+      {entries.map((entry) => <button key={entry.id} type="button" className="fy-reference-row" onClick={() => {
+        setSelectedItem({ id: entry.id, title: entry.title, type: entry.file_type as TreeNodeType });
+        switchToEditor();
+      }}>
         <span>{entry.title}</span><ChevronRight size={15} aria-hidden="true" />
       </button>)}
     </section>
@@ -256,30 +268,32 @@ export function WorkbenchRightPanel({ right }: { right: React.ReactNode }) {
   const { user } = useAuth();
   const { currentProjectId, selectedItem } = useProject();
   const viewStorageKey = `folio-right-panel:${user?.id ?? "guest"}:${currentProjectId ?? ""}`;
-  const [viewState, setViewState] = useState<{ key: string; view: RightPanelView }>({ key: "", view: "ai" });
-  const view = viewState.key === viewStorageKey ? viewState.view : "ai";
-  useEffect(() => {
-    if (!viewStorageKey) return;
-    let nextView: RightPanelView = "ai";
+  const [viewState, setViewState] = useState<{ key: string; view: RightPanelView } | null>(null);
+  const view = useMemo(() => {
+    if (viewState?.key === viewStorageKey) return viewState.view;
     try {
       const saved = localStorage.getItem(viewStorageKey);
       if (["ai", "preview", "characters", "world", "notes", "history", "plot"].includes(saved ?? "")) {
-        nextView = saved as RightPanelView;
+        return saved as RightPanelView;
       }
     } catch {
-      nextView = "ai";
+      return "ai";
     }
-    const timer = setTimeout(() => setViewState({ key: viewStorageKey, view: nextView }), 0);
-    return () => clearTimeout(timer);
-  }, [viewStorageKey]);
-  const selectView = (next: RightPanelView) => {
+    return "ai";
+  }, [viewStorageKey, viewState]);
+  const selectView = useCallback((next: RightPanelView) => {
     setViewState({ key: viewStorageKey, view: next });
     try {
       localStorage.setItem(viewStorageKey, next);
     } catch {
       // Panel selection remains available for this session when storage is unavailable.
     }
-  };
+  }, [viewStorageKey]);
+  useEffect(() => {
+    const openChat = () => selectView("ai");
+    window.addEventListener("folio:chat", openChat);
+    return () => window.removeEventListener("folio:chat", openChat);
+  }, [selectView]);
   const tabs: Array<{ id: RightPanelView; icon: React.ElementType; label: string }> = [
     { id: "ai", icon: PanelRight, label: t("editor:bottomTabs.ai", "AI 助手") },
     { id: "preview", icon: BookOpen, label: "阅读预览" },
@@ -294,7 +308,7 @@ export function WorkbenchRightPanel({ right }: { right: React.ReactNode }) {
   };
 
   return (
-    <div className="fy-right-panel">
+    <div className="fy-right-panel" data-view={view}>
       <div className="fy-right-panel-tabs" role="tablist" aria-label="作品辅助面板">
         {tabs.map(({ id, icon: Icon, label }) => <button key={id} role="tab" type="button" aria-label={label} title={label} aria-selected={view === id} onClick={() => {
           selectView(id);
@@ -305,11 +319,11 @@ export function WorkbenchRightPanel({ right }: { right: React.ReactNode }) {
       </div>
       <div className="fy-right-panel-content">
         <div className="fy-right-view" hidden={view !== "ai"} aria-hidden={view !== "ai"} inert={view !== "ai" ? true : undefined}>{right}</div>
-        {view === "preview" && <ReaderPreview />}
+        {view === "preview" && <ReaderPreview key={selectedItem?.id} />}
         {view === "characters" && <ProjectReferences type="characters" />}
         {view === "world" && <ProjectReferences type="world" />}
         {view === "notes" && <ProjectReferences type="notes" />}
-        {view === "plot" && <StoryIntelligencePanel />}
+        {view === "plot" && <StoryIntelligencePanel key={currentProjectId} />}
         {view === "history" && <section className="fy-panel-history"><h2>历史版本</h2><p>{selectedItem?.title ?? "选择一份资料"}</p>{selectedItem && selectedItem.type !== "folder" && <button type="button" onClick={openHistory}>打开版本记录</button>}</section>}
       </div>
     </div>

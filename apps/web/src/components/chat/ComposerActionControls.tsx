@@ -1,10 +1,13 @@
 import React from "react";
 import { Send, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { ModelPicker } from "./ModelPicker";
 import { VoiceInputButton } from "../VoiceInputButton";
 import { MAX_AGENT_MESSAGE_CHARS } from "../../lib/agentLimits";
 
 interface ComposerActionControlsProps {
+  attachmentButton?: React.ReactNode;
+  modelSessionId?: string | null;
   isMobile: boolean;
   input: string;
   inputDisabled: boolean;
@@ -23,6 +26,8 @@ interface ComposerActionControlsProps {
 }
 
 export const ComposerActionControls: React.FC<ComposerActionControlsProps> = ({
+  attachmentButton,
+  modelSessionId,
   isMobile,
   input,
   inputDisabled,
@@ -49,8 +54,10 @@ export const ComposerActionControls: React.FC<ComposerActionControlsProps> = ({
           : "shrink-0 flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5"
       }
     >
+      {isMobile && attachmentButton}
       {!isMobile && (
         <div className="flex items-center gap-1">
+          {attachmentButton}
           {/* 语音输入按钮 */}
           <VoiceInputButton
             onResult={onVoiceResult}
@@ -59,6 +66,8 @@ export const ComposerActionControls: React.FC<ComposerActionControlsProps> = ({
           />
         </div>
       )}
+
+      <ModelPicker sessionId={modelSessionId} isMobile={isMobile} />
 
       <div className="flex items-center gap-1.5">
         {steerActive && input.trim() ? (

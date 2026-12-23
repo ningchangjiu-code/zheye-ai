@@ -120,6 +120,39 @@ async def test_model_connection_round_trip_and_model_list_request_uses_saved_key
 
 
 @pytest.mark.integration
+async def test_model_catalog_rejects_stale_identity_and_invalid_effort(client, db_session, monkeypatch):
+    from core.error_handler import APIException
+    from models import UserPreference
+    from services.features.model_preference_service import resolve_selection
+
+    monkeypatch.setenv("MODEL_CREDENTIALS_ENCRYPTION_KEY", "x" * 40)
+    headers = await _login_headers(client, db_session, "catalog_writer")
+    url = "/api/auth/me/model-connection"
+    first = {"provider": "first", "model": "gpt-5", "base_url": "https://one.example/v1", "api_key": "synthetic-key"}
+    saved = (await client.put(url, headers=headers, json=first)).json()
+    old_id = saved["active_id"]
+    second = {**first, "provider": "second", "connection_id": "new", "base_url": "https://two.example/v1",
+              "model": "custom", "api_key": "another-key", "supports_tools": False}
+    result = await client.put(url, headers=headers, json=second)
+    assert result.status_code == 200
+    assert len(result.json()["profiles"]) == 2
+    assert "synthetic-key" not in result.text and "another-key" not in result.text
+    pref = db_session.exec(select(UserPreference)).one()
+    choice = {"model_connection_id": old_id, "model": "gpt-5", "reasoning_effort": "medium"}
+    selected = resolve_selection(pref, choice)
+    assert selected.supports_vision and selected.model == "gpt-5"
+    assert selected.api_key == "synthetic-key" and selected.base_url == first["base_url"]
+    with pytest.raises(APIException):
+        resolve_selection(pref, {**choice, "reasoning_effort": "max"})
+    with pytest.raises(APIException):
+        resolve_selection(pref, {**choice, "model": "custom"})
+    assert (await client.delete(f"{url}/{old_id}", headers=headers)).status_code == 200
+    db_session.refresh(pref)
+    with pytest.raises(APIException):
+        resolve_selection(pref, choice)
+
+
+@pytest.mark.integration
 async def test_model_connection_model_listing_requires_authentication(client: AsyncClient):
     response = await client.post(
         "/api/auth/me/model-connection/models",

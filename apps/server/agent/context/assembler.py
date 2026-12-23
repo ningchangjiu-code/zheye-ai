@@ -22,6 +22,7 @@ from config.project_notes import render_project_notes, without_legacy_proposals
 from utils.logger import get_logger, log_with_context
 
 from ..constants import CONTENT_FILE_TYPES, INVENTORY_FILE_TYPES
+from ..folio import status_marker
 from ..schemas.context import ContextData, ContextItem, ContextPriority
 from ..tools.permissions import ForbiddenError, NotFoundError, check_project_ownership
 from ..utils.token_utils import estimate_text_tokens
@@ -437,6 +438,8 @@ class ContextAssembler:
                 relation=relation,
             )
 
+        if status_marker(metadata):
+            item.metadata["folio_status"] = metadata["folio_status"]
         return self._finalize_context_item(
             item,
             file_type=file_type,
@@ -1920,7 +1923,7 @@ class ContextAssembler:
         focus_mark = (" ← Current focus" if force_en else " ← 当前焦点") if item.is_focus else ""
         tag = cls._completeness_tag(item, force_en=force_en)
         tag_part = f" {tag}" if tag else ""
-        return f"{prefix}{item.title}{id_part}{focus_mark}{tag_part}"
+        return f"{prefix}{item.title}{id_part}{status_marker(item.metadata)}{focus_mark}{tag_part}"
 
     def format_context(
         self,

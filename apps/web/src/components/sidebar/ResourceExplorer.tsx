@@ -11,6 +11,7 @@ import {
   FolderOpen,
   History,
   Lightbulb,
+  MessageCircle,
   MoreHorizontal,
   Pin,
   Plus,
@@ -23,11 +24,16 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useOptionalAuth } from "../../contexts/AuthContext";
+import { useMaterialAttachment } from "../../contexts/MaterialAttachmentContext";
+import { useFileSearchContext } from "../../contexts/FileSearchContext";
+import { useMobileLayout } from "../../contexts/MobileLayoutContext";
 import { useProject } from "../../contexts/ProjectContext";
 import { fileApi, exportApi } from "../../lib/api";
 import { toast } from "../../lib/toast";
+import { flushOpenEditor } from "../../lib/editorSaveTracker";
 import { useFileSearch } from "../../hooks/useFileSearch";
-import { getCreateFileType, useFileTree } from "../../hooks/useFileTree";
+import { useFileTree } from "../../hooks/useFileTree";
+import { inferFolderFileType } from "../../lib/folderTypeMap";
 import { FileVersionHistory } from "../FileVersionHistory";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
@@ -43,7 +49,7 @@ import type { FileTreeNode } from "../../types";
 
 type ViewMode = "chapters" | "all";
 type ResourceFilter = "all" | "favorites" | "recent";
-type NewResourceType = "folder" | "draft" | "outline" | "character" | "lore" | "snippet" | "document";
+type NewResourceType = "folder" | "draft" | "script" | "outline" | "character" | "lore" | "snippet" | "document";
 type ResourceMeta = Record<string, unknown>;
 
 const RESOURCE_ICONS: Record<string, LucideIcon> = {
@@ -56,6 +62,38 @@ const RESOURCE_ICONS: Record<string, LucideIcon> = {
 
 const IMPORTABLE_TEXT_EXTENSIONS = new Set([".txt", ".md", ".json", ".yaml", ".yml", ".csv"]);
 const RECENT_LIMIT = 12;
+
+const STATUS_LABELS = {
+  canon: ["正式设定", "Canon"],
+  discussion: ["讨论稿", "Discussion"],
+  candidate: ["候选方案", "Candidate"],
+  discarded: ["废弃方案", "Discarded"],
+} as const;
+
+type ResourceStatus = keyof typeof STATUS_LABELS;
+
+function readStatus(node: FileTreeNode) {
+  const status = node.metadata?.folio_status;
+  return typeof status === "string" && Object.hasOwn(STATUS_LABELS, status) ? status as ResourceStatus : "";
+}
+
+function StatusSelect({ value, english, onSelect, disabled }: {
+  value: ResourceStatus | "";
+  english: boolean;
+  disabled?: boolean;
+  onSelect: (value: ResourceStatus | "") => void;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-2 px-3 py-1 text-xs">
+      {english ? "Status" : "资料状态"}
+      <select disabled={disabled} value={value} onChange={(event) => onSelect(event.target.value as ResourceStatus | "")}
+        className="min-h-8 rounded border bg-[hsl(var(--bg-canvas))] px-1">
+        <option value="">{english ? "Unmarked" : "未标记"}</option>
+        {Object.entries(STATUS_LABELS).map(([id, names]) => <option key={id} value={id}>{names[english ? 1 : 0]}</option>)}
+      </select>
+    </label>
+  );
+}
 
 interface ResourceExplorerProps {
   className?: string;
@@ -89,6 +127,9 @@ interface TreeRowProps {
   onSetFavorite: (node: FileTreeNode, value: boolean) => void;
   onSetPinned: (node: FileTreeNode, value: boolean) => void;
   onSetIcon: (node: FileTreeNode, icon: string) => void;
+  onStatus: (node: FileTreeNode, status: ResourceStatus | "") => void;
+  onDiscuss: (node: FileTreeNode) => void;
+  english: boolean;
   onDelete: (node: FileTreeNode) => void;
   onMove: (node: FileTreeNode) => void;
   onCreateChild: (node: FileTreeNode) => void;
@@ -183,6 +224,9 @@ const ResourceTreeRow: React.FC<TreeRowProps> = ({
   onSetFavorite,
   onSetPinned,
   onSetIcon,
+  onStatus,
+  onDiscuss,
+  english,
   onDelete,
   onMove,
   onCreateChild,
@@ -196,6 +240,7 @@ const ResourceTreeRow: React.FC<TreeRowProps> = ({
   children,
 }) => {
   const metadata = getResourceMetadata(node);
+  const status = readStatus(node);
   const favorite = metadata.folio_favorite === true;
   const pinned = metadata.folio_pinned === true;
   const CustomIcon = typeof metadata.folio_icon === "string" ? RESOURCE_ICONS[metadata.folio_icon] : undefined;
@@ -236,7 +281,7 @@ const ResourceTreeRow: React.FC<TreeRowProps> = ({
         className={`group flex min-h-9 items-center gap-1.5 border-l-2 pr-1 transition-colors ${
           selected ? "border-[hsl(var(--accent-primary))] bg-[hsl(var(--accent-primary)/0.08)]" : "border-transparent hover:bg-[hsl(var(--bg-tertiary)/0.72)]"
         } ${dragOverId === node.id ? "bg-[hsl(var(--accent-primary)/0.12)] ring-1 ring-inset ring-[hsl(var(--accent-primary)/0.36)]" : ""}`}
-        style={{ paddingLeft: `${Math.min(depth * 16, 112) + 4}px` }}
+        style={{ paddingLeft: `min(${depth * 16 + 4}px, 25%)` }}
       >
         {isFolder ? (
           <button
@@ -283,13 +328,16 @@ const ResourceTreeRow: React.FC<TreeRowProps> = ({
           >
             <Icon size={15} className="shrink-0 text-[hsl(var(--text-secondary))]" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">{node.title}</span>
+            {status && <small className="fy-resource-status">{STATUS_LABELS[status][english ? 1 : 0]}</small>}
             {pinned && <Pin size={12} className="shrink-0 text-[hsl(var(--text-secondary))]" aria-label={t("editor:resourceExplorer.pinned")} />}
             {favorite && <Star size={12} className="shrink-0 text-[hsl(var(--accent-primary))]" aria-label={t("editor:resourceExplorer.favorite")} />}
           </button>
         )}
 
         {!renaming && !batchMode && (
-          <div data-resource-menu className="relative flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+          <div data-resource-menu className="relative flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" onKeyDown={(event) => {
+            if (event.key === "Escape") onToggleContext(null);
+          }}>
             {isFolder && (
               <button
                 type="button"
@@ -311,7 +359,9 @@ const ResourceTreeRow: React.FC<TreeRowProps> = ({
               <MoreHorizontal size={15} />
             </button>
             {contextOpen && (
-              <div className="absolute right-0 top-full z-30 w-48 border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-secondary))] py-1 shadow-lg" role="menu" aria-label={node.title}>
+              <div className="absolute right-0 top-full z-30 w-48 max-h-[50vh] overflow-auto rounded-lg border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-secondary))] py-1 shadow-lg" role="menu" aria-label={node.title}>
+                <ContextAction label={english ? "Discuss with AI" : "和 AI 讨论"} icon={<MessageCircle size={14} />} onClick={() => onDiscuss(node)} />
+                {!isFolder && <StatusSelect value={status} disabled={actionBusy} english={english} onSelect={(value) => onStatus(node, value)} />}
                 <ContextAction label={t("editor:resourceExplorer.rename")} onClick={() => onRenameStart(node)} />
                 <ContextAction label={favorite ? t("editor:resourceExplorer.removeFavorite") : t("editor:resourceExplorer.addFavorite")} onClick={() => onSetFavorite(node, !favorite)} />
                 <ContextAction label={pinned ? t("editor:resourceExplorer.unpin") : t("editor:resourceExplorer.pin")} onClick={() => onSetPinned(node, !pinned)} />
@@ -325,7 +375,7 @@ const ResourceTreeRow: React.FC<TreeRowProps> = ({
         )}
 
         {renaming && (
-          <span className="flex shrink-0 items-center">
+          <span className="flex shrink-0 items-center" onMouseDown={(event) => event.preventDefault()}>
             <button type="button" aria-label={t("common:confirm")} onClick={() => onRenameCommit(node)} disabled={actionBusy} className="flex h-7 w-7 items-center justify-center text-[hsl(var(--accent-primary))] disabled:opacity-50"><Check size={14} /></button>
             <button type="button" aria-label={t("common:cancel")} onClick={onRenameCancel} className="flex h-7 w-7 items-center justify-center text-[hsl(var(--text-secondary))]"><X size={14} /></button>
           </span>
@@ -353,8 +403,18 @@ const ContextAction: React.FC<{
   </button>
 );
 
-export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = "", view }) => {
-  const { t } = useTranslation(["editor", "common"]);
+export const ResourceExplorer: React.FC<ResourceExplorerProps> = (props) => {
+  const { currentProjectId } = useProject();
+  return <ProjectExplorer key={currentProjectId} {...props} />;
+};
+
+const ProjectExplorer: React.FC<ResourceExplorerProps> = ({ className = "", view }) => {
+  const { t, i18n } = useTranslation(["editor", "common"]);
+  const english = i18n?.language?.startsWith("en") ?? false;
+  const { addMaterial, isMaterialAttached } = useMaterialAttachment();
+  const { isSearchOpen, closeSearch } = useFileSearchContext();
+  const { switchToEditor } = useMobileLayout();
+  const searchInput = useRef<HTMLInputElement>(null);
   const auth = useOptionalAuth();
   const userId = auth?.user?.id ?? "";
   const { currentProject, currentProjectId, selectedItem, setSelectedItem } = useProject();
@@ -367,7 +427,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
     expandedFolders,
     toggleFolder,
     handleSelect,
-  } = useFileTree();
+  } = useFileTree({ onSelectItem: switchToEditor });
 
   const scope = currentProjectId && userId ? `${userId}:${currentProjectId}` : "";
   const [modeState, setModeState] = useState<{ scope: string; mode: ViewMode }>({ scope: "", mode: "chapters" });
@@ -390,6 +450,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState<NewResourceType>("folder");
   const [newParentId, setNewParentId] = useState("");
+  const [newStatus, setNewStatus] = useState<ResourceStatus | "">("");
   const [creating, setCreating] = useState(false);
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -414,7 +475,10 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
 
   const folderNodes = useMemo(() => collectFolders(tree), [tree]);
   const chapterRoot = useMemo(
-    () => tree.find((node) => node.file_type === "folder" && (node.id.endsWith("-draft-folder") || node.id.endsWith("-script-folder"))) ?? null,
+    () => tree.find((node) => node.file_type === "folder" && (
+      node.id.endsWith("-draft-folder") || node.id.endsWith("-script-folder") ||
+      node.metadata?.folder_type === "draft" || node.metadata?.folder_type === "script"
+    )) ?? null,
     [tree],
   );
   const resourceTree = useMemo(() => {
@@ -433,6 +497,17 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
     });
   }, [chapterRoot?.id, tree]);
   const titleSearch = useFileSearch({ tree, query: searchQuery, maxResults: 50 });
+  const chapterType = currentProject?.project_type === "screenplay" ? "script" : "draft";
+
+  useEffect(() => {
+    if (!isSearchOpen) return;
+    if (showTrash) {
+      setShowTrash(false);
+      return;
+    }
+    searchInput.current?.focus();
+    searchInput.current?.select();
+  }, [isSearchOpen, showTrash]);
 
   useEffect(() => {
     if (!scope) return;
@@ -523,7 +598,6 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
   const openTrash = async () => {
     if (!currentProjectId) return;
     setShowTrash(true);
-    if (trash !== null) return;
     setTrashLoading(true);
     setTrashFailed(false);
     try {
@@ -565,6 +639,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
 
   const openCreateDialog = (type: NewResourceType, parentId: string | null) => {
     setNewResource({ type, parentId });
+    setNewStatus("");
     setNewTitle("");
     setNewType(type);
     setNewParentId(parentId ?? "");
@@ -579,6 +654,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
         file_type: newType,
         parent_id: newParentId || undefined,
         content: "",
+        ...(newStatus && newType !== "folder" ? { metadata: { folio_status: newStatus } } : {}),
       });
       await loadData(false);
       if (created.file_type !== "folder") openNode({ ...created, metadata: created.file_metadata ? JSON.parse(created.file_metadata) : null, children: [] });
@@ -606,7 +682,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
     }
     setBusyId(node.id);
     try {
-      await fileApi.update(node.id, { title }, { includeContent: false });
+      await fileApi.update(node.id, { title, base_revision: node.revision }, { includeContent: false });
       await loadData(false);
       if (selectedItem?.id === node.id) setSelectedItem({ ...selectedItem, title });
       setRenameId(null);
@@ -635,7 +711,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
         await loadData(false);
         setSelectedIds(new Set());
         setSelectMode(false);
-        if (showTrash) setTrash(null);
+        setTrash(null);
       }
     } finally {
       setDeleting(false);
@@ -766,21 +842,19 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
         const extension = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase() : "";
         return IMPORTABLE_TEXT_EXTENSIONS.has(extension);
       });
-      const entries = await Promise.all(textFiles.map(async (file) => {
-        const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-        const segments = relativePath.split(/[\\/]/).filter(Boolean);
-        if (segments.length > 1) segments.shift();
-        return {
-          path: segments.join("/"),
-          content: await file.text(),
-          file_type: file.name.toLowerCase().endsWith(".md") || file.name.toLowerCase().endsWith(".txt") ? "document" : "document",
-        };
-      }));
+      if (textFiles.length > 2000 || textFiles.reduce((sum, file) => sum + file.size, 0) > 50 * 1024 * 1024) {
+        throw new Error(english ? "Import up to 2,000 files and 50 MB at a time." : "一次最多导入 2,000 个文件，合计不超过 50 MB");
+      }
+      const entries = await Promise.all(textFiles.map(async (file) => ({
+        path: file.webkitRelativePath || file.name,
+        content: new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()),
+        file_type: mode === "chapters" ? chapterType : "document",
+      })));
       if (entries.length === 0) {
         toast.info(t("editor:resourceExplorer.noImportableFiles"));
         return;
       }
-      await resourceExplorerApi.importTree(currentProjectId, selectedItem?.type === "folder" ? selectedItem.id : null, entries);
+      await resourceExplorerApi.importTree(currentProjectId, mode === "chapters" ? chapterRoot?.id ?? null : null, entries);
       await loadData(false);
       if (textFiles.length < files.length) toast.info(t("editor:resourceExplorer.importSkipped", { count: files.length - textFiles.length }));
       toast.success(t("editor:resourceExplorer.imported", { count: entries.length }));
@@ -797,9 +871,8 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
     if (!file || !currentProjectId) return;
     setImportBusy(true);
     try {
-      const selectedFolder = selectedItem?.type === "folder" ? getTreeNode(tree, selectedItem.id) : null;
-      const targetParentId = selectedFolder?.id ?? null;
-      const defaultFileType = selectedFolder ? getCreateFileType(selectedFolder.title, selectedFolder.id) : "document";
+      const targetParentId = mode === "chapters" ? chapterRoot?.id ?? null : null;
+      const defaultFileType = mode === "chapters" ? chapterType : "document";
       const response = await resourceExplorerApi.importZip(currentProjectId, file, targetParentId, defaultFileType);
       await loadData(false);
       toast.success(t("editor:resourceExplorer.imported", { count: response.files.length }));
@@ -814,6 +887,8 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
     if (!currentProjectId || exporting) return;
     setExporting(true);
     try {
+      const flushed = await flushOpenEditor();
+      if (flushed && !flushed.saved) throw new Error(english ? "Save the open file before exporting." : "当前文件未能保存，请先处理后再导出");
       await exportApi.exportDrafts(currentProjectId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("editor:resourceExplorer.exportFailed"));
@@ -837,8 +912,10 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
   }, [contentResults, titleResults]);
 
   const baseTree = useMemo(
-    () => (mode === "chapters" ? (chapterRoot ? [chapterRoot] : []) : resourceTree),
-    [chapterRoot, mode, resourceTree],
+    () => mode === "chapters"
+      ? tree.filter((entry) => entry === chapterRoot || entry.file_type === "draft" || entry.file_type === "script")
+      : resourceTree.filter((entry) => entry.file_type !== "draft" && entry.file_type !== "script"),
+    [chapterRoot, mode, resourceTree, tree],
   );
   const displayedTree = useMemo(() => {
     if (filter === "favorites") return filterTree(baseTree, (node) => getResourceMetadata(node).folio_favorite === true);
@@ -882,9 +959,22 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
         onSetFavorite={(target, value) => void setFavorite(target, value)}
         onSetPinned={(target, value) => void setPinned(target, value)}
         onSetIcon={(target, icon) => void setIcon(target, icon)}
+        english={english}
+        onStatus={(target, status) => void updateMetadata(target, { folio_status: status || null })}
+        onDiscuss={(target) => {
+          setContextId(null);
+          if (isMaterialAttached(target.id) || addMaterial(target.id, target.title)) {
+            window.dispatchEvent(new Event("folio:chat"));
+          } else {
+            toast.info(english ? "Remove a reference to add another." : "引用已满，请先移除一项");
+          }
+        }}
         onDelete={setDeleteTarget}
         onMove={(target) => startMove([target])}
-        onCreateChild={(target) => openCreateDialog("folder", target.id)}
+        onCreateChild={(target) => openCreateDialog(
+          mode === "chapters" ? chapterType : inferFolderFileType(target.title, target.id, "document") as NewResourceType,
+          target.id,
+        )}
         onShowHistory={(target) => setHistory({ id: target.id, title: target.title })}
         onToggleContext={setContextId}
         onDragStart={(target) => setDraggingId(target.id)}
@@ -893,9 +983,9 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
         onDragOver={setDragOverId}
         t={t}
       >
-        {node.children?.length ? renderTree(node.children, depth + 1) : (
+        {expanded && (node.children?.length ? renderTree(node.children, depth + 1) : (
           <div className="ml-9 py-1 text-[11px] text-[hsl(var(--text-tertiary))]">{t("editor:resourceExplorer.emptyFolder")}</div>
-        )}
+        ))}
       </ResourceTreeRow>
     );
   });
@@ -918,60 +1008,61 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
       />
       <input ref={zipInputRef} type="file" accept=".zip,application/zip" className="hidden" onChange={importZip} />
 
-      <header className="shrink-0 border-b border-[hsl(var(--separator-color))] px-3 pb-2 pt-3">
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="truncate text-[13px] font-semibold tracking-[0.01em]">{currentProject?.name ?? t("editor:resourceExplorer.title")}</h2>
-            <p className="mt-0.5 text-[10px] tracking-[0.04em] text-[hsl(var(--text-secondary))]">{t("editor:resourceExplorer.subtitle")}</p>
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button type="button" aria-label={t("editor:resourceExplorer.newFolder")} title={t("editor:resourceExplorer.newFolder")} onClick={() => openCreateDialog("folder", null)} className="flex h-8 w-8 items-center justify-center text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--accent-primary))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary))]"><Plus size={16} /></button>
-            <button type="button" aria-label={t("editor:resourceExplorer.exportDrafts")} title={t("editor:resourceExplorer.exportDrafts")} disabled={exporting} onClick={() => void exportDrafts()} className="flex h-8 w-8 items-center justify-center text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--accent-primary))] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary))]"><FileText size={15} /></button>
-            <button type="button" aria-label={t("editor:resourceExplorer.trash")} aria-pressed={showTrash} title={t("editor:resourceExplorer.trash")} onClick={() => showTrash ? setShowTrash(false) : void openTrash()} className={`flex h-8 w-8 items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary))] ${showTrash ? "text-[hsl(var(--accent-primary))]" : "text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"}`}><Trash2 size={14} /></button>
-          </div>
-        </div>
-
-        {!showTrash && !view && (
-          <div className="mt-3 flex border-b border-[hsl(var(--separator-color))]" role="tablist" aria-label={t("editor:resourceExplorer.view")}>
+      <header className="fy-resource-header">
+        {!view && !showTrash && (
+          <div role="tablist" className="flex" aria-label={t("editor:resourceExplorer.view")}>
             {(["chapters", "all"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                role="tab"
-                aria-selected={mode === value}
-                onClick={() => setMode(value)}
-                className={`relative min-h-8 px-2.5 text-xs transition-colors ${mode === value ? "font-medium text-[hsl(var(--text-primary))]" : "text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"}`}
-              >
+              <button key={value} type="button" role="tab" aria-selected={mode === value} onClick={() => setMode(value)}>
                 {t(`editor:resourceExplorer.${value}`)}
-                {mode === value && <span className="absolute inset-x-2 bottom-[-1px] h-px bg-[hsl(var(--accent-primary))]" />}
               </button>
             ))}
-            <div className="ml-auto flex items-center gap-1 pb-1">
+          </div>
+        )}
+        <div className="fy-resource-tools">
+          {!showTrash && (
+            <>
               <button type="button" aria-label={t("editor:resourceExplorer.importFolder")} title={t("editor:resourceExplorer.importFolder")} disabled={importBusy} onClick={() => folderInputRef.current?.click()} className="flex h-7 w-7 items-center justify-center text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--accent-primary))] disabled:opacity-50"><FolderOpen size={14} /></button>
               <button type="button" aria-label={t("editor:resourceExplorer.importZip")} title={t("editor:resourceExplorer.importZip")} disabled={importBusy} onClick={() => zipInputRef.current?.click()} className="flex h-7 w-7 items-center justify-center text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--accent-primary))] disabled:opacity-50"><FilePlus2 size={14} /></button>
               <button type="button" aria-label={t("editor:resourceExplorer.batchSelect")} aria-pressed={selectMode} title={t("editor:resourceExplorer.batchSelect")} onClick={() => { setSelectMode((value) => !value); setSelectedIds(new Set()); }} className={`flex h-7 w-7 items-center justify-center ${selectMode ? "text-[hsl(var(--accent-primary))]" : "text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"}`}><Check size={14} /></button>
-            </div>
+            </>
+          )}
+            <button type="button" aria-label={t("editor:resourceExplorer.exportDrafts")} title={t("editor:resourceExplorer.exportDrafts")} disabled={exporting} onClick={() => void exportDrafts()} className="flex h-8 w-8 items-center justify-center text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--accent-primary))] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary))]"><FileText size={15} /></button>
+            <button type="button" aria-label={t("editor:resourceExplorer.trash")} aria-pressed={showTrash} title={t("editor:resourceExplorer.trash")} onClick={() => showTrash ? setShowTrash(false) : void openTrash()} className={`flex h-8 w-8 items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--accent-primary))] ${showTrash ? "text-[hsl(var(--accent-primary))]" : "text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"}`}><Trash2 size={14} /></button>
+        </div>
+        {!showTrash && (
+          <div className="flex items-center gap-1.5">
+            <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-canvas)/0.6)] px-2.5 text-[hsl(var(--text-secondary))] focus-within:border-[hsl(var(--accent-primary))]">
+              <Search size={15} aria-hidden="true" />
+              <input
+                ref={searchInput}
+                type="search"
+                data-testid="file-search-input"
+                aria-label={t("editor:resourceExplorer.search")}
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onBlur={closeSearch}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setSearchQuery("");
+                    event.currentTarget.blur();
+                  }
+                }}
+                placeholder={t("editor:resourceExplorer.searchPlaceholder")}
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+              />
+              {searchLoading && <span className="h-3 w-3 animate-spin rounded-full border border-current border-t-transparent" aria-label={t("common:loading")} />}
+            </label>
+            <button type="button" className="flex h-9 w-9 items-center justify-center"
+              aria-label={t(mode === "chapters" ? "editor:resourceExplorer.newChapter" : "editor:resourceExplorer.createTitle")}
+              title={t(mode === "chapters" ? "editor:resourceExplorer.newChapter" : "editor:resourceExplorer.createTitle")}
+              onClick={() => mode === "chapters" ? openCreateDialog(chapterType, chapterRoot?.id ?? null) : openCreateDialog("document", null)}>
+              <Plus size={20} />
+            </button>
           </div>
         )}
 
-        {!showTrash && (
-          <label className="mt-2 flex h-8 items-center gap-2 border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-primary))] px-2.5 text-[hsl(var(--text-secondary))] focus-within:border-[hsl(var(--accent-primary))]">
-            <Search size={14} aria-hidden="true" />
-            <input
-              type="search"
-              aria-label={t("editor:resourceExplorer.search")}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={t("editor:resourceExplorer.searchPlaceholder")}
-              className="min-w-0 flex-1 bg-transparent text-xs text-[hsl(var(--text-primary))] outline-none placeholder:text-[hsl(var(--text-secondary))]"
-            />
-            {searchLoading && <span className="h-3 w-3 animate-spin rounded-full border border-[hsl(var(--text-secondary))] border-t-transparent" aria-label={t("common:loading")} />}
-            {searchQuery && <button type="button" aria-label={t("common:clearSearch")} onClick={() => setSearchQuery("")} className="flex h-6 w-6 items-center justify-center hover:text-[hsl(var(--text-primary))]"><X size={13} /></button>}
-          </label>
-        )}
-
         {!showTrash && !searchQuery && (
-          <div className="mt-2 flex items-center gap-1 text-[11px]">
+          <div className="mt-2 flex flex-wrap items-center gap-1 text-xs">
             <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")} className={`px-1.5 py-1 ${filter === "all" ? "text-[hsl(var(--accent-primary))]" : "text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"}`}>{t("editor:resourceExplorer.allItems")}</button>
             <button type="button" aria-pressed={filter === "favorites"} onClick={() => setFilter("favorites")} className={`flex items-center gap-1 px-1.5 py-1 ${filter === "favorites" ? "text-[hsl(var(--accent-primary))]" : "text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"}`}><Star size={11} />{t("editor:resourceExplorer.favorites")}</button>
             <button type="button" aria-pressed={filter === "recent"} onClick={() => setFilter("recent")} className={`flex items-center gap-1 px-1.5 py-1 ${filter === "recent" ? "text-[hsl(var(--accent-primary))]" : "text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"}`}><Clock3 size={11} />{t("editor:resourceExplorer.recent")}</button>
@@ -1048,7 +1139,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
             <button type="button" disabled={loading} onClick={() => void loadData(true)} className="mt-2 underline disabled:opacity-50">{t("common:retry")}</button>
           </div>
         ) : displayedTree.length ? (
-          <div role="tree" aria-label={t("editor:resourceExplorer.title")} onDragOver={(event) => { if (draggingId) event.preventDefault(); }} onDrop={(event) => {
+          <div role="tree" onDragEnd={() => { setDraggingId(null); setDragOverId(null); }} aria-label={t("editor:resourceExplorer.title")} onDragOver={(event) => { if (draggingId) event.preventDefault(); }} onDrop={(event) => {
             if (!draggingId || event.target !== event.currentTarget) return;
             event.preventDefault();
             const source = getTreeNode(tree, draggingId);
@@ -1056,14 +1147,14 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
             setDraggingId(null);
           }}>
             {renderTree(displayedTree)}
-            <button type="button" onClick={() => openCreateDialog(mode === "chapters" ? "draft" : "folder", mode === "chapters" ? chapterRoot?.id ?? null : null)} className="mt-2 flex min-h-8 w-full items-center gap-2 px-2 text-left text-[11px] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--accent-primary))]">
+            <button type="button" onClick={() => openCreateDialog(mode === "chapters" ? chapterType : "folder", mode === "chapters" ? chapterRoot?.id ?? null : null)} className="mt-2 flex min-h-8 w-full items-center gap-2 px-2 text-left text-[11px] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--accent-primary))]">
               <Plus size={13} />{t(mode === "chapters" ? "editor:resourceExplorer.newChapter" : "editor:resourceExplorer.newFolder")}
             </button>
           </div>
         ) : mode === "chapters" && !chapterRoot ? (
           <div className="px-3 py-5">
             <p className="text-xs text-[hsl(var(--text-secondary))]">{t("editor:resourceExplorer.noChapterFolder")}</p>
-            <Button type="button" size="sm" variant="secondary" className="mt-3" onClick={() => openCreateDialog("folder", null)}>{t("editor:resourceExplorer.newFolder")}</Button>
+            <Button type="button" size="sm" variant="secondary" className="mt-3" onClick={() => openCreateDialog(chapterType, null)}>{t("editor:resourceExplorer.newChapter")}</Button>
           </div>
         ) : filter === "recent" ? (
           <p className="px-3 py-4 text-xs text-[hsl(var(--text-secondary))]">{t("editor:resourceExplorer.noRecent")}</p>
@@ -1072,7 +1163,7 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
         ) : (
           <div className="px-3 py-4">
             <p className="text-xs text-[hsl(var(--text-secondary))]">{t("editor:resourceExplorer.emptyProject")}</p>
-            <button type="button" onClick={() => openCreateDialog("draft", chapterRoot?.id ?? null)} className="mt-3 flex items-center gap-2 text-xs text-[hsl(var(--accent-primary))]"><Plus size={14} />{t("editor:resourceExplorer.newChapter")}</button>
+            <button type="button" onClick={() => openCreateDialog("folder", null)} className="mt-3 flex items-center gap-2 text-xs text-[hsl(var(--accent-primary))]"><Plus size={14} />{t("editor:resourceExplorer.newFolder")}</button>
           </div>
         )}
       </div>
@@ -1098,9 +1189,10 @@ export const ResourceExplorer: React.FC<ResourceExplorerProps> = ({ className = 
             <label className="block text-xs text-[hsl(var(--text-secondary))]">
               {t("editor:resourceExplorer.type")}
               <select value={newType} onChange={(event) => setNewType(event.target.value as NewResourceType)} className="mt-1 min-h-10 w-full border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-primary))] px-3 text-sm text-[hsl(var(--text-primary))] outline-none focus:border-[hsl(var(--accent-primary))]">
-                {(["folder", "draft", "outline", "character", "lore", "snippet", "document"] as const).map((type) => <option key={type} value={type}>{t(`common:fileTypes.${type}`, { defaultValue: t(`editor:resourceExplorer.typeNames.${type}`) })}</option>)}
+                {(["folder", chapterType, "outline", "character", "lore", "snippet", "document"] as const).map((type) => <option key={type} value={type}>{t(`common:fileTypes.${type}`, { defaultValue: t(`editor:resourceExplorer.typeNames.${type}`) })}</option>)}
               </select>
             </label>
+            {newType !== "folder" && <StatusSelect value={newStatus} english={english} onSelect={setNewStatus} />}
             <label className="block text-xs text-[hsl(var(--text-secondary))]">
               {t("editor:resourceExplorer.location")}
               <select value={newParentId} onChange={(event) => setNewParentId(event.target.value)} className="mt-1 min-h-10 w-full border border-[hsl(var(--border-color))] bg-[hsl(var(--bg-primary))] px-3 text-sm text-[hsl(var(--text-primary))] outline-none focus:border-[hsl(var(--accent-primary))]">

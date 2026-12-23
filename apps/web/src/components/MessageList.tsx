@@ -34,6 +34,8 @@ export type {
 export const MessageList = React.memo(
   forwardRef<MessageListRef, MessageListProps>(({
     messages,
+    onConversationAction,
+    actionsBusy,
     onUndo,
     onRestoreDeletion,
     onOpenFile,
@@ -116,6 +118,9 @@ export const MessageList = React.memo(
           <MessageRow
             key={message.id}
             message={message}
+            replyAnchor={visibleMessages[index + 1]?.role === 'assistant' ? visibleMessages[index + 1]?.backendMessageId : undefined}
+            onConversationAction={onConversationAction}
+            actionsBusy={actionsBusy}
             previousRole={visibleMessages[index - 1]?.role}
             nextRole={visibleMessages[index + 1]?.role}
             formatTime={formatTime}
@@ -174,6 +179,8 @@ export const MessageList = React.memo(
     if (prevProps.nextStepsBlocked !== nextProps.nextStepsBlocked) return false;
     if (prevProps.onReturnSteeringToInput !== nextProps.onReturnSteeringToInput) return false;
     if (prevProps.messages !== nextProps.messages) return false;
+    if (prevProps.onConversationAction !== nextProps.onConversationAction) return false;
+    if (prevProps.actionsBusy !== nextProps.actionsBusy) return false;
     if (prevProps.streamRenderItems !== nextProps.streamRenderItems) return false;
 
     return true;

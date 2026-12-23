@@ -103,6 +103,7 @@ class ChatCompletionsStreamAdapter:
             kwargs["tools"] = tools
         if effort := provider.reasoning_effort_for(turn_input.reasoning_effort):
             kwargs["reasoning_effort"] = effort
+        provider.apply_account_options(kwargs)
         return kwargs
 
     async def stream_turn(
@@ -113,7 +114,7 @@ class ChatCompletionsStreamAdapter:
         client: Any,
     ) -> AsyncIterator[ProviderStreamEvent]:
         kwargs = self.build_request_kwargs(turn_input, provider=provider)
-        max_tokens = int(kwargs["max_tokens"])
+        max_tokens = int(kwargs.get("max_tokens") or kwargs.get("max_completion_tokens") or resolve_max_output_tokens(turn_input))
         # Hard cost-guard rule: MUST use client.chat.completions.create(stream=True), NEVER .stream().
         raw_stream = await client.chat.completions.create(**kwargs)
         raw_aiter = raw_stream.__aiter__()

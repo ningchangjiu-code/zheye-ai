@@ -21,6 +21,8 @@ import { logger } from "../lib/logger";
 import { MAX_AGENT_MESSAGE_CHARS } from "../lib/agentLimits";
 import { toast } from "../lib/toast";
 import { ChatInputAccessories } from "./chat/ChatInputAccessories";
+import { ChatUploadButton, ChatUploadTray } from "./chat/ChatUploadTray";
+import type { ChatUploads } from "./chat/useChatUploads";
 import { ComposerActionControls } from "./chat/ComposerActionControls";
 import type { SuggestionDisplayState } from "./chat/suggestionHelpers";
 import { useChatSuggestions } from "./chat/useChatSuggestions";
@@ -35,6 +37,8 @@ const TEXTAREA_MIN_HEIGHT_PX = 64;
 const TEXTAREA_AUTO_MAX_HEIGHT_PX = 120;
 
 interface MessageInputProps {
+  uploads?: ChatUploads;
+  modelSessionId?: string | null;
   projectId?: string | null;
   /** Focus after an explicit cross-panel action without changing or sending the draft. */
   focusRequest?: number;
@@ -110,7 +114,9 @@ function findMentionQuery(value: string, caret: number): MentionQuery | null {
 }
 
 export const MessageInput: React.FC<MessageInputProps> = ({
+  uploads,
   projectId,
+  modelSessionId,
   onSend,
   focusRequest = 0,
   disabled = false,
@@ -138,7 +144,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   const inputLengthErrorId = useId();
   const { isMobile } = useMobileLayout();
   const textareaMinHeightPx = isMobile ? 44 : TEXTAREA_MIN_HEIGHT_PX;
-  const effectiveSendDisabled = sendDisabled ?? disabled;
+  const effectiveSendDisabled = (sendDisabled ?? disabled) || !!uploads?.items.some(item => !item.parsed);
   const inputDisabled = disabled;
 
   // The stop button takes the send button's place the moment a message goes out,
@@ -159,7 +165,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
   // Steering is offered while the agent is generating: the textarea stays
   // editable and submitting dispatches a follow-up instruction instead of a brand-new turn.
-  const steerActive = canSteer && !!onSteer && !inputDisabled;
+  const steerActive = canSteer && !!onSteer && !inputDisabled && !uploads?.items.length;
 
   const [input, setInputInternal] = useState(externalDraft ?? "");
   const inputRef = useRef(input);
@@ -358,7 +364,12 @@ export const MessageInput: React.FC<MessageInputProps> = ({
       const fromSuggestion = suggestions.consumePickedSuggestionMatch(message);
       const skillIds = selectedSkills.map((skill) => skill.id);
       lastSentRef.current = { message, skills: selectedSkills };
-      if (fromSuggestion) {
+      if (uploads?.items.length) {
+        onSend(message, skillIds, {
+          ...(fromSuggestion ? { entry: "suggestion" } : {}),
+          chat_attachment_ids: uploads.items.map(item => item.parsed?.id),
+        });
+      } else if (fromSuggestion) {
         onSend(message, skillIds, { entry: "suggestion" });
       } else {
         onSend(message, skillIds);
@@ -463,6 +474,7 @@ export const MessageInput: React.FC<MessageInputProps> = ({
 
   return (
     <div className={`relative ${isFillLayout ? "flex flex-col gap-2.5 h-full min-h-0" : "flex flex-col gap-2.5"}`}>
+      {uploads && <ChatUploadTray uploads={uploads} />}
       <ChatInputAccessories
         attachedMaterials={attachedMaterials}
         quotes={quotes}
@@ -580,6 +592,8 @@ export const MessageInput: React.FC<MessageInputProps> = ({
         />
 
         <ComposerActionControls
+          attachmentButton={uploads && <ChatUploadButton uploads={uploads} disabled={inputDisabled} />}
+          modelSessionId={modelSessionId}
           isMobile={isMobile}
           input={input}
           inputDisabled={inputDisabled}

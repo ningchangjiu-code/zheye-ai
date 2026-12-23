@@ -1,5 +1,7 @@
 {
   "panel": {
+    "conversation": "Conversa",
+    "waitBeforeSwitch": "Aguarde o fim da resposta antes de mudar de conversa.",
     "title": "Assistente de IA",
     "processing": "Processando",
     "loadingHistory": "Carregando conversa…",
@@ -72,6 +74,19 @@
     "sessionListFailed": "Não foi possível carregar as conversas"
   },
   "input": {
+    "mentionEmpty": "Nenhum resultado.",
+    "mentionListLabel": "Arquivos da obra",
+    "mentionLoadError": "Falha ao carregar a lista. Tente novamente.",
+    "mentionLoading": "Carregando arquivos",
+    "mentionSearchTitle": "Citar “{{query}}”",
+    "mentionTitle": "Citar um arquivo ou pasta",
+    "openMaterial": "Abrir “{{title}}”",
+    "referenceAlreadyAdded": "Esta referência já foi adicionada.",
+    "referenceCouldNotAdd": "Não foi possível adicionar esta referência.",
+    "referenceLimit": "Você pode citar até 5 itens por vez.",
+    "askSelection": "Discutir à parte",
+    "addNote": "Nota",
+    "highlight": "Destacar",
     "placeholder": "O que vamos escrever ou revisar agora…",
     "placeholderWhileProcessing": "Escrevendo… anote sua próxima ideia se quiser",
     "placeholderQuotaExhausted": "Anote sua ideia aqui para enviar depois…",

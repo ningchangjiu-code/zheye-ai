@@ -1,5 +1,7 @@
 {
   "panel": {
+    "conversation": "对话",
+    "waitBeforeSwitch": "当前对话正在生成，请等回复完成后再切换。",
     "title": "AI 创作助手",
     "processing": "处理中",
     "loadingHistory": "正在加载对话…",
@@ -72,6 +74,16 @@
     "sessionListFailed": "无法加载对话"
   },
   "input": {
+    "mentionEmpty": "没有匹配的资料。",
+    "mentionListLabel": "作品资料",
+    "mentionLoadError": "目录读取失败，请重试。",
+    "mentionLoading": "正在读取目录",
+    "mentionSearchTitle": "引用“{{query}}”",
+    "mentionTitle": "引用作品中的文件或文件夹",
+    "openMaterial": "打开《{{title}}》",
+    "referenceAlreadyAdded": "这份资料已经添加。",
+    "referenceCouldNotAdd": "这份资料无法添加。",
+    "referenceLimit": "一次最多引用 5 份资料。",
     "placeholder": "写下你现在想到的事…",
     "placeholderWhileProcessing": "正在写作中，可先记下新想法…",
     "placeholderQuotaExhausted": "可先记下灵感，留在这里稍后发送…",
@@ -89,6 +101,9 @@
     "attachedMaterials": "引用素材：",
     "quotedText": "引用文本：",
     "addToContext": "引用到对话",
+    "askSelection": "独立讨论",
+    "addNote": "批注",
+    "highlight": "高亮",
     "quoteAdded": "已引用到对话",
     "remove": "移除",
     "removeMaterial": "移除素材 {{title}}",

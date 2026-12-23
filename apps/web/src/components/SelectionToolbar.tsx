@@ -152,7 +152,7 @@ export const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
       }}
     >
       <div className={`relative origin-bottom ${isExiting ? 'motion-toolbar-exit pointer-events-none' : 'motion-toolbar-enter'}`}>
-        <div className="flex items-center gap-1 px-2 py-1.5 bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border-primary))] rounded-xl shadow-lg">
+        <div className="flex w-max max-w-[calc(100vw-24px)] flex-wrap items-center justify-center gap-1 px-2 py-1.5 bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border-primary))] rounded-xl shadow-lg">
           <button
             type="button"
             onClick={handleAdd}
@@ -162,8 +162,8 @@ export const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
             <Quote size={14} />
             <span>{t('input.addToContext')}</span>
           </button>
-          {onAsk && <button type="button" onClick={() => { onAsk(); onClose(); }} className="fy-selection-action" title={t('input.askSelection', { defaultValue: 'Ask AI about selection' })}>
-            <MessageCircleQuestion size={14} /><span>{t('input.askSelection', { defaultValue: 'Ask AI' })}</span>
+          {onAsk && <button type="button" onClick={() => { onAsk(); onClose(); }} className="fy-selection-action" title={t('input.askSelection', { defaultValue: '独立讨论' })}>
+            <MessageCircleQuestion size={14} /><span>{t('input.askSelection', { defaultValue: '独立讨论' })}</span>
           </button>}
           {onPolish && <button type="button" onClick={() => { onPolish(); onClose(); }} className="fy-selection-action" title={t('editor:naturalPolishSelection', { defaultValue: 'Rewrite selection' })}>
             <Bot size={14} /><span>{t('editor:naturalPolishSelection', { defaultValue: 'Rewrite' })}</span>

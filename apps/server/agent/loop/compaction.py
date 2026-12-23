@@ -23,6 +23,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from agent.core.llm_providers import context_limit
 from agent.core.message_manager import AGENT_DIRECTIVE_HEADER, AGENT_DIRECTIVE_HEADER_EN
 from agent.core.usage import agent_usage_attribution, extract_response_usage, merge_usage_dicts
 from config import agent_runtime
@@ -183,7 +184,7 @@ def archive_old_tool_results(
         else max(1, min_savings_tokens)
     )
     compact_limit = (
-        agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS
+        context_limit(agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS, 0.65)
         if compact_at_tokens is None
         else compact_at_tokens
     )
@@ -425,7 +426,7 @@ def should_compact(
     """
     if not history.items or not history.last_message_id:
         return False
-    limit = agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS if threshold is None else threshold
+    limit = context_limit(agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS, 0.65) if threshold is None else threshold
     measured = effective_history_provider_tokens(history) + max(0, extra_tokens)
     if measured <= limit:
         return False
@@ -591,7 +592,7 @@ async def compact_history(
             )
 
     attribution = agent_usage_attribution(request_context)
-    input_budget = AGENT_LOOP_COMPACT_INPUT_MAX_TOKENS
+    input_budget = context_limit(AGENT_LOOP_COMPACT_INPUT_MAX_TOKENS, 0.60)
     cold_fixed_tokens = (
         estimate_provider_text_tokens(system_prompt) + estimate_tools_schema_tokens()
         if history.last_prompt_tokens <= 0
@@ -716,7 +717,7 @@ async def compact_history(
             has_next_attempt = attempt_index + 1 < _MAX_COMPACTION_ATTEMPTS
             if has_next_attempt and len(bounded) > 1 and _is_request_rejected_error(exc):
                 current_tokens = effective_history_provider_tokens(history, bounded)
-                input_budget = max(100_000, min(input_budget, current_tokens) // 2)
+                input_budget = max(context_limit(100_000, 0.20), min(input_budget, current_tokens) // 2)
                 trimmed_items = _trim_for_budget(input_budget, force_trim=True)
                 log_with_context(
                     logger,
@@ -763,7 +764,7 @@ async def compact_history(
     items = compacted_items(
         history.author_messages,
         summary,
-        AGENT_LOOP_COMPACT_KEEP_USER_TOKENS if keep_user_tokens is None else keep_user_tokens,
+        context_limit(AGENT_LOOP_COMPACT_KEEP_USER_TOKENS, 0.10) if keep_user_tokens is None else keep_user_tokens,
         english=english,
     )
     record = {

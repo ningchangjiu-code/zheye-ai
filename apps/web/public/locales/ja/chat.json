@@ -1,5 +1,7 @@
 {
   "panel": {
+    "conversation": "会話",
+    "waitBeforeSwitch": "応答が完了してから切り替えてください。",
     "title": "AIアシスタント",
     "processing": "処理中",
     "loadingHistory": "会話を読み込み中…",
@@ -72,6 +74,19 @@
     "sessionListFailed": "会話を読み込めませんでした"
   },
   "input": {
+    "mentionEmpty": "一致する資料はありません。",
+    "mentionListLabel": "作品の資料",
+    "mentionLoadError": "一覧を読み込めません。再試行してください。",
+    "mentionLoading": "一覧を読み込み中",
+    "mentionSearchTitle": "「{{query}}」を参照",
+    "mentionTitle": "ファイルやフォルダーを参照",
+    "openMaterial": "「{{title}}」を開く",
+    "referenceAlreadyAdded": "追加済みです。",
+    "referenceCouldNotAdd": "この資料を追加できません。",
+    "referenceLimit": "一度に参照できるのは5件までです。",
+    "askSelection": "別の会話で相談",
+    "addNote": "注釈",
+    "highlight": "ハイライト",
     "placeholder": "次に何を書くか、どう直すか伝えてください…",
     "placeholderWhileProcessing": "執筆中… 次のアイデアをここにメモできます",
     "placeholderQuotaExhausted": "アイデアをここにメモして後で送信できます…",

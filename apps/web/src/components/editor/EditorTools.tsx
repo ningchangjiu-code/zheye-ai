@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   BookOpenText,
   CaseSensitive,
@@ -9,7 +9,6 @@ import {
   Mic,
   MessageSquareText,
   Trash2,
-  Settings2,
   Volume2,
   VolumeX,
   X,
@@ -54,7 +53,7 @@ interface EditorFloatingToolbarProps {
   readAloud: boolean;
   dictating: boolean;
   disabled: boolean;
-  onToggleFocus: () => void;
+  onToggleFocus?: () => void;
   onOpenPreview: () => void;
   onToggleDictation: () => void;
   onToggleReadAloud: () => void;
@@ -67,15 +66,24 @@ interface EditorFloatingToolbarProps {
 export function EditorFloatingToolbar(props: EditorFloatingToolbarProps) {
   const t = labels(props.english);
   const [textToolsOpen, setTextToolsOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!textToolsOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!menu.current?.contains(event.target as Node)) setTextToolsOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [textToolsOpen]);
   return (
     <div className="fy-editor-toolbar-wrap">
       <div className="fy-editor-toolbar" role="toolbar" aria-label={t.tools}>
         <button type="button" aria-label={t.layout} title={t.layout} onClick={props.onToggleSettings} disabled={props.disabled}>
           <CaseSensitive aria-hidden="true" /><span>{t.layout}</span>
         </button>
-        <button type="button" aria-label={t.focus} title={t.focus} onClick={props.onToggleFocus}>
+        {props.onToggleFocus && <button type="button" aria-label={t.focus} title={t.focus} onClick={props.onToggleFocus}>
           <Focus aria-hidden="true" /><span>{t.focus}</span>
-        </button>
+        </button>}
         <button type="button" aria-label={t.preview} title={t.preview} onClick={props.onOpenPreview}>
           <BookOpenText aria-hidden="true" /><span>{t.preview}</span>
         </button>
@@ -85,27 +93,27 @@ export function EditorFloatingToolbar(props: EditorFloatingToolbarProps) {
         <button type="button" aria-label={props.readAloud ? t.stopListen : t.listen} title={props.readAloud ? t.stopListen : t.listen} onClick={props.onToggleReadAloud} disabled={props.disabled} aria-pressed={props.readAloud}>
           {props.readAloud ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}<span>{props.readAloud ? t.stopListen : t.listen}</span>
         </button>
-        <div className="fy-editor-toolbar-menu">
+        <div className="fy-editor-toolbar-menu" ref={menu} onKeyDown={(event) => {
+          if (event.key === "Escape" && textToolsOpen) {
+            event.preventDefault();
+            setTextToolsOpen(false);
+            menu.current?.querySelector("button")?.focus();
+          }
+        }}>
           <button type="button" aria-label={t.textTools} title={t.textTools} aria-expanded={textToolsOpen} onClick={() => setTextToolsOpen((open) => !open)}>
             <span>{t.textTools}</span><ChevronDown size={13} aria-hidden="true" />
           </button>
           {textToolsOpen && (
             <div className="fy-editor-toolbar-popover" role="menu" aria-label={t.textTools}>
-              <button type="button" role="menuitem" onClick={() => { setTextToolsOpen(false); props.onOpenFindReplace(); }}>
+              <button type="button" role="menuitem" disabled={props.disabled} onClick={() => { setTextToolsOpen(false); props.onOpenFindReplace(); }}>
                 <CaseSensitive size={15} aria-hidden="true" />{t.findReplace}
               </button>
               <button type="button" role="menuitem" onClick={() => { setTextToolsOpen(false); props.onOpenAnnotations(); }}>
                 <MessageSquareText size={15} aria-hidden="true" />{t.annotations}{props.annotationCount ? ` · ${props.annotationCount}` : ""}
               </button>
-              <button type="button" role="menuitem" onClick={() => { setTextToolsOpen(false); props.onToggleSettings(); }}>
-                <Settings2 size={15} aria-hidden="true" />{t.settings}
-              </button>
             </div>
           )}
         </div>
-        <button type="button" aria-label={t.settings} title={t.settings} onClick={props.onToggleSettings}>
-          <Settings2 aria-hidden="true" />
-        </button>
       </div>
     </div>
   );
@@ -262,8 +270,8 @@ interface PhonePreviewProps {
 export function PhonePreview({ open, english, title, content, preferences, onClose }: PhonePreviewProps) {
   const t = labels(english);
   const [width, setWidth] = useState(390);
-  const [night, setNight] = useState(false);
-  const family = preferences.fontFamily === "sans" ? "var(--font-body)" : "var(--font-manuscript, Georgia, 'Songti SC', serif)";
+  const [night, setNight] = useState(() => document.documentElement.classList.contains("dark"));
+  const family = preferences.fontFamily === "sans" ? "var(--font-sans)" : "var(--font-manuscript, Georgia, 'Songti SC', serif)";
   return (
     <Modal open={open} onClose={onClose} title={t.preview} size="md" className="fy-phone-preview-modal">
       <Modal.Header>{t.preview}</Modal.Header>
@@ -274,11 +282,10 @@ export function PhonePreview({ open, english, title, content, preferences, onClo
         </div>
         <p className="fy-phone-preview-hint">{t.previewHint}</p>
         <div className={`fy-phone-frame ${night ? "is-night" : ""}`} style={{ width: `min(${width}px, 100%)` }}>
-          <article className="fy-phone-page" style={{ fontFamily: family, fontSize: `${Math.max(16, preferences.fontSize - 1)}px`, lineHeight: preferences.lineHeight }}>
+          {open && <article className="fy-phone-page" style={{ fontFamily: family, fontSize: `${Math.max(16, preferences.fontSize - 1)}px`, lineHeight: preferences.lineHeight }}>
             <h2 style={{ textAlign: preferences.titleAlignment }}>{title || t.chapter}</h2>
             <div className="fy-phone-copy">{content.split("\n").map((paragraph, index) => <p key={`${index}-${paragraph.slice(0, 12)}`} style={{ textIndent: `${preferences.firstLineIndent}em`, marginBlockEnd: `${preferences.paragraphSpacing}em` }}>{paragraph || "\u00a0"}</p>)}</div>
-            <div className="fy-phone-end">END · {english ? "Next chapter" : "下一章"}</div>
-          </article>
+          </article>}
         </div>
       </Modal.Body>
       <Modal.Footer><button type="button" className="fy-editor-dialog-secondary" onClick={onClose}><Expand size={14} />{t.closePreview}</button></Modal.Footer>

@@ -1,21 +1,30 @@
+.fy-editor {
+  container-type: inline-size;
+  background: hsl(var(--bg-primary));
+}
+
 .fy-manuscript-stage {
   --fy-page-background: #fffefa;
-  --fy-page-ink: hsl(var(--text-primary));
+  --fy-page-ink: #24211e;
   --fy-page-edge: rgba(35, 31, 25, .08);
   --fy-page-shadow: 0 15px 45px rgba(30, 27, 22, .09), 0 1px 2px rgba(30, 27, 22, .08);
   position: relative;
   flex: 1 1 0%;
   min-height: 0;
   overflow: auto;
-  background: hsl(var(--bg-canvas));
-  scrollbar-gutter: stable;
-  padding: 24px 20px 116px;
+  background: hsl(var(--bg-primary));
+  overflow-anchor: none;
+  scrollbar-gutter: stable both-edges;
+  padding: clamp(12px, 2.75vh, 32px) clamp(0px, 1.6cqw, 18px) 20px;
   overscroll-behavior: contain;
 }
 
 .fy-manuscript-stage[data-paper-tone="white"] { --fy-page-background: #ffffff; }
 .fy-manuscript-stage[data-paper-tone="warm"] { --fy-page-background: #fffefa; }
 .fy-manuscript-stage[data-paper-tone="sage"] { --fy-page-background: #f1f4ed; }
+.fy-app[data-reading-theme="white"] .fy-manuscript-stage[data-paper-tone="warm"] { --fy-page-background: #fff; }
+.fy-app[data-reading-theme="eye"] .fy-manuscript-stage[data-paper-tone="warm"] { --fy-page-background: #f1f4ed; }
+.fy-app[data-reading-theme="dark"] .fy-manuscript-stage,
 .fy-manuscript-stage[data-paper-tone="night"] {
   --fy-page-background: #222522;
   --fy-page-ink: #e8e8de;
@@ -26,10 +35,11 @@
 .fy-manuscript-paper {
   box-sizing: border-box;
   width: min(var(--fy-page-width, 760px), 100%);
-  min-height: max(66vh, 560px);
+  min-height: 100%;
   margin: 0 auto;
-  padding: var(--fy-page-margin-y, 56px) var(--fy-page-margin-x, 72px) 72px;
+  padding: min(var(--fy-page-margin-y, 56px), 7vh) min(var(--fy-page-margin-x, 72px), 7cqw) 36px;
   border: 1px solid var(--fy-page-edge);
+  border-radius: 12px;
   background: var(--fy-page-background);
   color: var(--fy-page-ink);
   box-shadow: var(--fy-page-shadow);
@@ -38,12 +48,29 @@
 
 .fy-manuscript-stage[data-layout="continuous"] { padding-block-start: 0; }
 .fy-manuscript-stage[data-layout="continuous"] .fy-manuscript-paper {
+  border-radius: 0;
   min-height: 100%;
   border-block: 0;
   box-shadow: none;
 }
 
-.fy-manuscript-paper .fy-title { max-width: none; padding: 0; }
+.fy-app .fy-manuscript-paper .fy-title { max-width: none; padding: 0; }
+.fy-manuscript-paper .fy-title::after {
+  content: "";
+  display: block;
+  width: 40px;
+  height: 2px;
+  margin: 18px auto 0;
+  background: var(--fy-mark);
+}
+.fy-resource-kind {
+  color: var(--fy-ink);
+  margin: 0 0 8px;
+  font: 500 15px/1.6 var(--font-body);
+  letter-spacing: .08em;
+}
+.fy-resource-kind + .fy-title::after { margin-inline: 0; }
+.fy-resource-kind + .fy-title input { font-size: clamp(26px, 6cqw, 42px); }
 .fy-manuscript-paper .fy-title:before { display: none; }
 .fy-manuscript-paper .fy-title input {
   color: var(--fy-page-ink);
@@ -59,7 +86,7 @@
   color: var(--fy-page-ink);
 }
 .fy-manuscript-paper .editor-content {
-  min-height: max(54vh, 440px) !important;
+  min-height: max(42vh, 240px) !important;
   color: var(--fy-page-ink) !important;
   font-family: var(--fy-manuscript-family, "Songti SC", "Noto Serif CJK SC", STSong, SimSun, serif) !important;
   font-size: var(--fy-manuscript-size, 19px) !important;
@@ -74,10 +101,10 @@
 .fy-manuscript-paper :is(input, textarea)::selection { background: hsl(var(--accent-primary) / .22); }
 
 .fy-manuscript-stage[data-font="serif"] { --fy-manuscript-family: Georgia, "Noto Serif CJK SC", "Songti SC", serif; }
-.fy-manuscript-stage[data-font="sans"] { --fy-manuscript-family: var(--font-body), "Microsoft YaHei", sans-serif; }
+.fy-manuscript-stage[data-font="sans"] { --fy-manuscript-family: var(--font-sans), "Microsoft YaHei", sans-serif; }
 .fy-manuscript-stage[data-font="songti"] { --fy-manuscript-family: "Songti SC", "Noto Serif CJK SC", STSong, SimSun, serif; }
 
-.fy-editor-toolbar-wrap { position: absolute; z-index: 30; right: 0; bottom: 52px; left: 0; display: flex; justify-content: center; pointer-events: none; }
+.fy-editor-toolbar-wrap { position: relative; z-index: 30; display: flex; justify-content: center; padding-bottom: 12px; pointer-events: none; }
 .fy-editor-toolbar {
   display: flex;
   align-items: center;
@@ -85,7 +112,7 @@
   max-width: calc(100% - 24px);
   padding: 5px 7px;
   border: 1px solid hsl(var(--border-color) / .82);
-  border-radius: 16px;
+  border-radius: 26px;
   background: hsl(var(--bg-secondary) / .97);
   box-shadow: 0 8px 26px rgba(26, 29, 31, .12);
   pointer-events: auto;
@@ -130,8 +157,8 @@
 .fy-editor-settings {
   right: 50%;
   bottom: 96px;
-  width: min(420px, calc(100vw - 28px));
-  max-height: min(72vh, 680px);
+  width: min(420px, calc(100% - 16px));
+  max-height: min(calc(100% - 104px), 680px);
   overflow: auto;
   color: hsl(var(--text-primary));
   transform: translateX(50%);
@@ -152,7 +179,7 @@
 .fy-editor-range input { width: 100%; accent-color: hsl(var(--accent-primary)); }
 .fy-editor-settings > footer { justify-content: flex-end; border-top: 1px solid hsl(var(--separator-color)); }
 .fy-editor-settings > footer button { display: flex; min-height: 32px; align-items: center; gap: 6px; color: hsl(var(--text-secondary)); font-size: 12px; }
-.fy-annotation-panel { right: max(16px, calc((100% - 440px) / 2)); width: min(360px, calc(100vw - 28px)); transform: none; }
+.fy-annotation-panel { right: max(8px, calc((100% - 360px) / 2)); width: min(360px, calc(100% - 16px)); transform: none; }
 .fy-annotation-empty { color: hsl(var(--text-secondary)); font-size: 12px; line-height: 1.7; }
 .fy-annotation-item { display: grid; gap: 8px; padding: 11px 0; border-bottom: 1px solid hsl(var(--separator-color)); }
 .fy-annotation-item-heading { display: flex; align-items: center; justify-content: space-between; color: hsl(var(--text-secondary)); font-size: 11px; }
@@ -201,23 +228,34 @@
 
 @keyframes fy-settings-in { from { opacity: 0; translate: 0 5px; } to { opacity: 1; translate: 0 0; } }
 
-@media (max-width: 700px) {
-  .fy-manuscript-stage { padding: 10px 8px 102px; }
-  .fy-manuscript-paper { width: 100%; min-height: 100%; padding: 36px 22px 50px; }
+@container (max-width: 550px) {
+  .fy-manuscript-stage { padding: 10px 8px 12px; scrollbar-gutter: auto; }
+  .fy-manuscript-paper { width: 100%; min-height: 100%; padding: 26px 5cqw 26px; }
   .fy-manuscript-paper .fy-copy { padding-top: 24px; }
-  .fy-editor-toolbar-wrap { bottom: 48px; }
-  .fy-editor-toolbar { max-width: calc(100% - 12px); justify-content: center; overflow-x: auto; border-radius: 14px; }
-  .fy-editor-toolbar > button, .fy-editor-toolbar-menu > button { min-height: 42px; padding-inline: 8px; }
+  .fy-editor-toolbar-wrap { padding-bottom: 8px; }
+  .fy-editor-toolbar { max-width: calc(100% - 12px); justify-content: center; }
+  .fy-editor-toolbar > button, .fy-editor-toolbar-menu > button { min-height: 44px; min-width: min(44px, 14cqw); padding-inline: 6px; }
   .fy-editor-toolbar > button span { display: none; }
   .fy-editor-toolbar > button:first-child span { display: inline; }
-  .fy-editor-settings { bottom: 100px; width: min(420px, calc(100vw - 14px)); }
+  .fy-editor-settings { bottom: 76px; max-height: calc(100% - 84px); }
+  .fy-editor-select { flex-wrap: wrap; gap: 6px; }
   .fy-editor-range-grid { gap: 12px; }
 }
 
-@media (max-width: 380px) {
-  .fy-editor-toolbar > button:first-child span { display: none; }
+@container (max-width: 380px) {
+  .fy-editor-toolbar > button:first-child span, .fy-editor-toolbar-menu > button span { display: none; }
   .fy-editor-toolbar { gap: 1px; padding-inline: 4px; }
+  .fy-editor-toolbar-popover { min-width: min(190px, 90cqw); }
+  .fy-editor-range-grid { grid-template-columns: 1fr; }
 }
+
+@media (max-width: 767px) {
+  .fy-selection-action { min-height: 44px; }
+  .fy-editor-toolbar-popover button { min-height: 44px; }
+}
+
+.fy-phone-copy, .fy-phone-page h2 { overflow-wrap: anywhere; }
+.fy-editor > :last-child:has([data-testid=editor-word-count]) { background: transparent; border-top: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   .fy-manuscript-paper, .fy-editor-toolbar button, .fy-phone-page { transition: none; }

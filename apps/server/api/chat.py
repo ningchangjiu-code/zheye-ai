@@ -12,13 +12,13 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import and_, delete, desc, exists, literal, or_
 from sqlalchemy.orm import load_only
 from sqlmodel import Session, col, func, select
 
 from agent.loop.history import client_message_metadata, client_tool_calls
-from config.datetime_utils import utcnow
+from config.datetime_utils import normalize_datetime_to_utc, utcnow
 from core.error_codes import ErrorCode
 from core.error_handler import APIException
 from core.i18n import (
@@ -31,7 +31,12 @@ from models import ChatMessage, ChatMessageArchive, ChatMessageUxSummary, ChatSe
 from models.chat_message_archive import has_chat_message_archive_table
 from models.chat_message_ux_summary import has_chat_message_ux_summary_table
 from services.chat_feedback_service import chat_feedback_service
-from services.chat_session_service import latest_active_chat_session, lock_active_chat_session
+from services.chat_session_service import (
+    branch_conversation,
+    latest_active_chat_session,
+    lock_active_chat_session,
+    owned_conversation,
+)
 from services.core.auth_service import get_current_active_user
 from services.infra.redis_client import delete_agent_wire_prefix_cache
 from utils.logger import get_logger, log_with_context
@@ -73,6 +78,21 @@ class SessionResponse(BaseModel):
 class SessionListResponse(BaseModel):
     sessions: list[SessionResponse]
     has_more: bool
+
+
+class SessionTitle(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+class BranchRequest(SessionTitle):
+    mode: Literal["through", "retry"]
+    message_id: str = Field(min_length=1, max_length=128)
+
+
+class BranchResponse(BaseModel):
+    session: SessionResponse
+    question: str | None
+    references: dict
 
 
 class MessageFeedbackRequest(BaseModel):
@@ -318,6 +338,10 @@ def _after_cursor_clause(model: type[ChatMessage] | type[ChatMessageArchive], an
     )
 
 
+def _message_order(row: ChatMessage | ChatMessageArchive) -> tuple[datetime, str]:
+    return normalize_datetime_to_utc(row.created_at), row.id
+
+
 def load_active_session_recent_messages(
     session: Session,
     *,
@@ -430,10 +454,10 @@ def load_active_session_recent_messages(
                 .limit(1)
             ).first()
             if cold_min_row is not None:
-                cold_min_key = (cold_min_row[0], cold_min_row[1])
+                cold_min_key = (normalize_datetime_to_utc(cold_min_row[0]), cold_min_row[1])
                 hot_ids = [msg.id for msg in hot_messages]
                 newest_hot_key = (
-                    (hot_messages[-1].created_at, hot_messages[-1].id) if hot_messages else None
+                    _message_order(hot_messages[-1]) if hot_messages else None
                 )
                 interleaved = newest_hot_key is not None and cold_min_key < newest_hot_key
 
@@ -469,7 +493,7 @@ def load_active_session_recent_messages(
                         }
                         for msg in hot_messages:
                             by_id[msg.id] = msg
-                        merged_asc = sorted(by_id.values(), key=lambda msg: (msg.created_at, msg.id))
+                        merged_asc = sorted(by_id.values(), key=_message_order)
                         has_more = len(merged_asc) > limit
                         messages = merged_asc[:limit]
     else:
@@ -526,10 +550,10 @@ def load_active_session_recent_messages(
                     ).limit(1)
                 ).first()
                 if watermark_row is not None:
-                    cold_watermark = (watermark_row[0], watermark_row[1])
+                    cold_watermark = (normalize_datetime_to_utc(watermark_row[0]), watermark_row[1])
                     hot_ids = [msg.id for msg in hot_messages]
                     oldest_hot_key = (
-                        (hot_messages[-1].created_at, hot_messages[-1].id) if hot_messages else None
+                        _message_order(hot_messages[-1]) if hot_messages else None
                     )
                     interleaved = oldest_hot_key is not None and cold_watermark > oldest_hot_key
 
@@ -563,9 +587,7 @@ def load_active_session_recent_messages(
                             # Prefer hot row when an ID temporarily exists in both tables during archival.
                             for msg in hot_messages:
                                 by_id[msg.id] = msg
-                            merged_asc = sorted(
-                                by_id.values(), key=lambda msg: (msg.created_at, msg.id)
-                            )
+                            merged_asc = sorted(by_id.values(), key=_message_order)
                             has_more = len(merged_asc) > limit
                             messages = merged_asc[-limit:]
 
@@ -594,15 +616,29 @@ def list_chat_sessions(
     offset: int = Query(0, ge=0),
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_active_user),
+    q: Annotated[str | None, Query(max_length=120)] = None,
 ):
     """List a user's project conversations, with the most recently updated first."""
     verify_project_access_sync(project_id, session, current_user)
+    statement = select(ChatSession).where(
+        ChatSession.project_id == project_id,
+        ChatSession.user_id == current_user.id,
+    )
+    needle = (q or "").strip()
+    if needle:
+        matches = [col(ChatSession.title).icontains(needle, autoescape=True)]
+        tables = [ChatMessage]
+        if has_chat_message_archive_table(session):
+            tables.append(ChatMessageArchive)
+        for table in tables:
+            matches.append(exists().where(
+                table.session_id == ChatSession.id,
+                col(table.role).in_(("user", "assistant")),
+                col(table.content).icontains(needle, autoescape=True),
+            ))
+        statement = statement.where(or_(*matches))
     rows = session.exec(
-        select(ChatSession)
-        .where(
-            ChatSession.project_id == project_id,
-            ChatSession.user_id == current_user.id,
-        )
+        statement
         .order_by(
             col(ChatSession.updated_at).desc(),
             col(ChatSession.created_at).desc(),
@@ -616,6 +652,32 @@ def list_chat_sessions(
         sessions=[serialize_chat_session(row) for row in rows[:limit]],
         has_more=has_more,
     )
+
+
+@router.patch("/session/{project_id}/history/{session_id}")
+def rename_conversation(
+    project_id: str, session_id: str, body: SessionTitle,
+    session: Session = Depends(get_session), current_user: User = Depends(get_current_active_user),
+) -> SessionResponse:
+    verify_project_access_sync(project_id, session, current_user)
+    source = owned_conversation(session, project_id, current_user.id, session_id)
+    source.title = body.title
+    source.updated_at = utcnow()
+    session.commit()
+    return serialize_chat_session(source)
+
+
+@router.post("/session/{project_id}/history/{session_id}/branch")
+def fork_conversation(
+    project_id: str, session_id: str, body: BranchRequest,
+    session: Session = Depends(get_session), current_user: User = Depends(get_current_active_user),
+) -> BranchResponse:
+    verify_project_access_sync(project_id, session, current_user)
+    source = owned_conversation(session, project_id, current_user.id, session_id)
+    branch, question, references = branch_conversation(
+        session, source, message_id=body.message_id, retry=body.mode == "retry", title=body.title,
+    )
+    return BranchResponse(session=serialize_chat_session(branch), question=question, references=references)
 
 
 @router.get("/session/{project_id}/recent", response_model=list[MessageResponse])

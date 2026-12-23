@@ -31,6 +31,7 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Start using Start.cmd}
       APP_NAME: Zheye
       LLM_PRIMARY_PROVIDER: deepseek
+      MODEL_LOCAL_BASE_URL: ${MODEL_LOCAL_BASE_URL:-}
       FOLIO_FREE_WRITING: "1"
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
