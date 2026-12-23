@@ -10,6 +10,8 @@ Self-hosted operation treats creative capabilities as unlimited unless `CREATIVE
 
 An authenticated user can query the model IDs available at an OpenAI-compatible endpoint without storing a newly supplied key. The endpoint uses the supplied key or the user's existing encrypted key. Chat may select a model ID for one request while using the saved account endpoint and credential. The saved model remains the default. Credential validation and network errors return sanitized messages.
 
+模型设置中的服务商名称可选，留空时前端提交接口主机名，超过字段长度时使用 `openai-compatible`。获取列表后展示可切换手动输入的下拉框，保留原有模型 ID 并提示未列出的值。修改地址或密钥会清除旧列表。获取列表和保存连接均不代表已完成推理。
+
 ## Alternatives considered
 
 - Keep the existing quotas and mark every account as paid. This preserves the existing entitlement tree, but continues to represent private creative use as a paid plan and leaves plan records in the control path.
