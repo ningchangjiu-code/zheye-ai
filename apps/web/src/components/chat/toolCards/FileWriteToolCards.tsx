@@ -13,6 +13,7 @@ import { isPersistedUndoTarget, readFileEditUndoTarget, readWriteChapterOutcome 
 import { countWords } from '../../../lib/documentChunker';
 import { AnimatedDetails } from '../../ui/AnimatedCollapse';
 import { CHAT_CARD_INLINE_ACTION, CHAT_CARD_SURFACE } from '../../chatCardStyles';
+import { CompareEdit } from './CompareEdit';
 import {
   CardUndoControl,
   ToolCardFileRow,
@@ -135,6 +136,7 @@ export const WriteChapterCard: React.FC<{
             {formatWordCount(newWords, t)}
           </span>
         )}
+        {undoTarget && <CompareEdit target={undoTarget} title={title} />}
         {undone ? (
           <span className="shrink-0 text-xs text-[hsl(var(--text-secondary))]">
             {t('chat:tool.edit_undone')}
@@ -357,6 +359,9 @@ export const EditFileCard: React.FC<{
           <span className="text-xs text-[hsl(var(--text-secondary))]">
             {t('chat:tool.edit_restored_author_deletion')}
           </span>
+        )}
+        {undoTarget && data.mutation_applied !== false && appliedCount > 0 && (
+          <CompareEdit target={undoTarget} title={editTitle} />
         )}
         {undone ? (
           <span className="ml-auto shrink-0 text-xs text-[hsl(var(--text-secondary))]">
@@ -638,6 +643,7 @@ export const BatchReplaceFilesCard: React.FC<{
                 {t(isDryRun ? 'chat:tool.search_file_match_count' : 'chat:tool.batch_replace_file_count', { count })}
               </span>
             )}
+            {entryUndo && count > 0 && <CompareEdit target={entryUndo} title={itemTitle} />}
             {entryUndone ? (
               <span className="ml-auto shrink-0 text-xs text-[hsl(var(--text-secondary))]">
                 {t('chat:tool.edit_undone')}

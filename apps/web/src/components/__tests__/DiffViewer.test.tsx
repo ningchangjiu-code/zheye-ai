@@ -20,6 +20,23 @@ const comparison: VersionComparison = {
 };
 
 describe('DiffViewer', () => {
+  it('pairs the two revisions and marks just the changed Chinese text', () => {
+    const { container } = render(<DiffViewer comparison={{
+      ...comparison,
+      html_diff: [
+        { type: 'equal', old_line: 1, new_line: 1, content: '序幕' },
+        { type: 'removed', old_line: 2, new_line: null, content: '她推开了木门。' },
+        { type: 'added', old_line: null, new_line: 2, content: '她推开了铁门。' },
+        { type: 'added', old_line: null, new_line: 3, content: '外面下着雨。' },
+      ],
+    }} defaultViewMode="split" changesOnly />)
+    expect(screen.queryByText('序幕')).toBeNull()
+    expect(container.querySelector('del')?.textContent).toBe('木')
+    expect(Array.from(container.querySelectorAll('ins'), node => node.textContent)).toEqual(['铁', '外面下着雨。'])
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(screen.getAllByText('序幕').length).toBeGreaterThan(0)
+  })
+
   it.each(['unified', 'split', 'inline'])('hides and restores unchanged lines in %s view', (mode) => {
     render(<DiffViewer comparison={comparison} />);
     fireEvent.click(screen.getByTitle(`editor:diff.${mode}View`));
@@ -27,8 +44,8 @@ describe('DiffViewer', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     expect(screen.queryByText('Untouched first')).not.toBeInTheDocument();
     expect(screen.queryByText('Untouched last')).not.toBeInTheDocument();
-    expect(screen.getByText('Old paragraph')).toBeInTheDocument();
-    expect(screen.getByText('New paragraph')).toBeInTheDocument();
+    expect(document.body).toHaveTextContent('Old paragraph');
+    expect(document.body).toHaveTextContent('New paragraph');
     fireEvent.click(screen.getByRole('checkbox'));
     expect(screen.getAllByText('Untouched first')).not.toHaveLength(0);
   });

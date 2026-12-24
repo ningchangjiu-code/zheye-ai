@@ -1,4 +1,10 @@
 {
+  "originalVersion": "Original v{{version}}",
+  "revisedVersion": "Revisão v{{version}}",
+  "comparePrevious": "Comparar com a versão anterior",
+  "viewChanges": "Ver alterações",
+  "noTextChanges": "O texto é idêntico nas duas versões.",
+  "snapshotUnavailable": "Não foi possível confirmar a versão correspondente a esta edição.",
   "title": "Histórico de versões",
   "loading": "Carregando…",
   "loadFailed": "Não foi possível carregar o histórico de versões. Tente novamente.",

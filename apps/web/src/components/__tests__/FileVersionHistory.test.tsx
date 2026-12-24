@@ -110,6 +110,46 @@ describe('FileVersionHistory saved-state boundary', () => {
     expect(getVersions).toHaveBeenCalledTimes(1)
   })
 
+  it('opens the exact previous save in one click, even on the page boundary', async () => {
+    getVersions.mockResolvedValue({ total: 3, versions: [version(3), version(2)] })
+    compare.mockResolvedValue({
+      version1: { number: 1 }, version2: { number: 2 },
+      html_diff: [
+        { type: 'removed', content: '这是原稿。', old_line: 1, new_line: null },
+        { type: 'added', content: '这是新稿。', old_line: null, new_line: 1 },
+      ],
+      stats: { lines_added: 1, lines_removed: 1, word_diff: 0 },
+    })
+    render(<FileVersionHistory fileId="file-1" fileTitle="Draft" onClose={vi.fn()} />)
+    fireEvent.click((await screen.findAllByRole('button', { name: 'comparePrevious' }))[1])
+    await waitFor(() => expect(document.body).toHaveTextContent('这是新稿。'))
+    expect(compare).toHaveBeenCalledWith('file-1', 1, 2)
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(document.querySelector('del')).toHaveTextContent('原')
+    expect(rollback).not.toHaveBeenCalled()
+  })
+
+  it('keeps the last requested comparison when earlier requests finish late', async () => {
+    const first = deferred<Record<string, never>>()
+    getVersions.mockResolvedValue({ total: 3, versions: [version(3), version(2), version(1)] })
+    compare.mockReturnValueOnce(first.promise).mockResolvedValueOnce({
+      version1: { number: 1 }, version2: { number: 2 },
+      html_diff: [{ type: 'added', content: '第二版', old_line: null, new_line: 1 }],
+      stats: { lines_added: 1, lines_removed: 0, word_diff: 3 },
+    })
+    render(<FileVersionHistory fileId="file-1" fileTitle="Draft" onClose={vi.fn()} />)
+    const buttons = await screen.findAllByRole('button', { name: 'comparePrevious' })
+    fireEvent.click(buttons[0])
+    expect(screen.getByRole('status')).toHaveTextContent('comparing')
+    fireEvent.click(buttons[1])
+    expect(await screen.findByText('第二版')).toBeInTheDocument()
+    await act(async () => {
+      first.resolve({})
+      await first.promise
+    })
+    expect(screen.getByText('第二版')).toBeInTheDocument()
+  })
+
   it('loads additional pages so versions beyond the first 50 remain accessible', async () => {
     const firstPage = Array.from({ length: 50 }, (_, index) => version(51 - index))
     getVersions

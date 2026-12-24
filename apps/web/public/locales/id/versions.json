@@ -1,4 +1,10 @@
 {
+  "originalVersion": "Asli v{{version}}",
+  "revisedVersion": "Revisi v{{version}}",
+  "comparePrevious": "Bandingkan dengan versi sebelumnya",
+  "viewChanges": "Lihat perubahan",
+  "noTextChanges": "Teks kedua versi sama.",
+  "snapshotUnavailable": "Versi yang sesuai dengan suntingan ini tidak tersedia.",
   "title": "Riwayat versi",
   "loading": "Memuat…",
   "loadFailed": "Gagal memuat riwayat versi. Silakan coba lagi.",

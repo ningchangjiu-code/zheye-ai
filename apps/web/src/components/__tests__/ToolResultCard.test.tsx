@@ -1,7 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
+import { createHash, webcrypto } from 'node:crypto'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ToolResultCard } from '../ToolResultCard'
+
+const versions = vi.hoisted(() => ({ getVersionContent: vi.fn(), compare: vi.fn(), rollback: vi.fn() }))
+vi.mock('../../lib/apiModules/fileApi', () => ({ fileVersionApi: versions }))
 
 // Mock i18n with proper translations
 const mockT = vi.fn((key: string, options?: Record<string, unknown>) => {
@@ -336,6 +340,40 @@ describe('ToolResultCard', () => {
       updated_at: '2026-11-16T08:00:00Z', result: '覆盖了已有的第2章（原2400字），现在1800字。',
       undo: { before_version_number: 4, expected_after_updated_at: '2026-11-16T08:00:00Z' },
     }
+
+    it.each([true, false])('only compares the saved chapter with its own revision (matches: %s)', async (matches) => {
+      vi.stubGlobal('crypto', webcrypto)
+      onTestFinished(() => vi.unstubAllGlobals())
+      const undo = {
+        ...savedReplace.undo,
+        expected_after_content_sha256: createHash('sha256').update('雨停了。').digest('hex'),
+      }
+      const content = matches ? '雨停了。' : '后来的另一稿。'
+      versions.getVersionContent.mockResolvedValue({ file_id: 'ch-2', version_number: 5, content })
+      versions.compare.mockResolvedValue({
+        file_id: 'ch-2', version1: { number: 4 }, version2: { number: 5, change_source: 'ai' },
+        html_diff: [
+          { type: 'removed', content: '雨来了。', old_line: 1 },
+          { type: 'added', content, new_line: 1 },
+        ],
+        stats: { lines_added: 1, lines_removed: 1, word_diff: 0 },
+      })
+      const onOpenFile = vi.fn()
+      render(<ToolResultCard type="tool_result" toolName="write_chapter" result={{ ...savedReplace, undo }} onOpenFile={onOpenFile} />)
+      expect(versions.compare).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'viewChanges' }))
+      if (matches) {
+        await waitFor(() => expect(document.querySelector('ins')).toHaveTextContent('停'))
+        expect(document.querySelector('del')).toHaveTextContent('来')
+        expect(versions.compare).toHaveBeenCalledWith('ch-2', 4, 5)
+      } else {
+        expect(await screen.findByText('snapshotUnavailable')).toBeInTheDocument()
+        expect(document.body).not.toHaveTextContent(content)
+      }
+      expect(versions.getVersionContent).toHaveBeenCalledWith('ch-2', 5)
+      expect(onOpenFile).not.toHaveBeenCalled()
+      expect(versions.rollback).not.toHaveBeenCalled()
+    })
 
     it('says a write_chapter result created a new chapter and opens it', async () => {
       const user = userEvent.setup()
@@ -770,7 +808,7 @@ describe('ToolResultCard', () => {
                   title: '第一章',
                   file_type: 'draft',
                   replacements: 4,
-                  undo: { before_version_number: 1, expected_after_updated_at: '2026-11-26T00:00:00Z' },
+                  undo: { before_version_number: 1, expected_after_updated_at: '2026-11-26T00:00:00Z', expected_after_content_sha256: 'a'.repeat(64) },
                 },
                 { id: 'f2', title: '第二章', file_type: 'draft', replacements: 3 },
               ],
@@ -781,6 +819,7 @@ describe('ToolResultCard', () => {
       expect(screen.getByText('Preview: 7 matches across 2 files')).toBeInTheDocument()
       expect(screen.getByText('Preview')).toBeInTheDocument()
       expect(screen.getByText('4 matches')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'viewChanges' })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
     })
 
@@ -885,7 +924,7 @@ describe('ToolResultCard', () => {
                   title: '第一章',
                   file_type: 'draft',
                   replacements: 3,
-                  undo: { before_version_number: 2, expected_after_updated_at: '2026-11-26T01:00:00Z' },
+                  undo: { before_version_number: 2, expected_after_updated_at: '2026-11-26T01:00:00Z', expected_after_content_sha256: 'a'.repeat(64) },
                 },
                 { id: 'f2', title: '第二章', file_type: 'draft', replacements: 1 },
               ],
@@ -899,6 +938,7 @@ describe('ToolResultCard', () => {
       expect(screen.getByText('Replaced 4 matches across 2 files')).toBeInTheDocument()
       expect(screen.getByText('1 files skipped')).toBeInTheDocument()
       expect(screen.getByText('5 more files remaining')).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'viewChanges' })).toHaveLength(1)
       expect(screen.getByText('3 replacements')).toBeInTheDocument()
       expect(screen.getByText('第三章')).toBeInTheDocument()
 
@@ -910,6 +950,7 @@ describe('ToolResultCard', () => {
         fileId: 'f1',
         beforeVersionNumber: 2,
         expectedAfterUpdatedAt: '2026-11-26T01:00:00Z',
+        expectedAfterContentSha256: 'a'.repeat(64),
         chatMessageId: 'msg-2',
         toolUseId: 'tu-2',
       })

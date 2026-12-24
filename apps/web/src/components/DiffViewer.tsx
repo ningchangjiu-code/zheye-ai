@@ -18,7 +18,8 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Minus, Eye, Code, AlignLeft } from "lucide-react";
-import type { DiffLine, VersionComparison } from "../types";
+import { SplitVersionDiff } from "./SplitVersionDiff";
+import type { VersionComparison } from "../types";
 
 /**
  * Props for the DiffViewer component.
@@ -30,6 +31,7 @@ interface DiffViewerProps {
   showLineNumbers?: boolean;
   /** View mode shown first; the toolbar can still switch (default: unified) */
   defaultViewMode?: DiffViewMode;
+  changesOnly?: boolean;
 }
 
 /**
@@ -65,10 +67,11 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   comparison,
   showLineNumbers = true,
   defaultViewMode = "unified",
+  changesOnly = false,
 }) => {
-  const { t } = useTranslation(["editor", "common"]);
+  const { t } = useTranslation(["editor", "common", "versions"]);
   const [viewMode, setViewMode] = useState<ViewMode>(defaultViewMode);
-  const [showUnchanged, setShowUnchanged] = useState(true);
+  const [showUnchanged, setShowUnchanged] = useState(!changesOnly);
 
   /**
    * Renders the unified diff view with single-column display.
@@ -130,154 +133,6 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
             </span>
           </div>
         ))}
-      </div>
-    );
-  };
-
-  /**
-   * Renders the split diff view with side-by-side comparison.
-   *
-   * Groups consecutive changes together and balances line arrays for
-   * proper alignment. Old version displayed on left, new version on right.
-   *
-   * @returns JSX element containing the split diff display
-   */
-  const renderSplitView = () => {
-    // Group consecutive changes together
-    const oldLines: (DiffLine | null)[] = [];
-    const newLines: (DiffLine | null)[] = [];
-
-    let i = 0;
-    while (i < comparison.html_diff.length) {
-      const line = comparison.html_diff[i];
-
-      if (line.type === "equal") {
-        oldLines.push(line);
-        newLines.push(line);
-        i++;
-      } else if (line.type === "removed") {
-        // Collect all consecutive removed lines
-        const removedStart = i;
-        while (
-          i < comparison.html_diff.length &&
-          comparison.html_diff[i].type === "removed"
-        ) {
-          oldLines.push(comparison.html_diff[i]);
-          i++;
-        }
-        // Collect all consecutive added lines
-        const addedStart = i;
-        while (
-          i < comparison.html_diff.length &&
-          comparison.html_diff[i].type === "added"
-        ) {
-          newLines.push(comparison.html_diff[i]);
-          i++;
-        }
-        // Balance the arrays
-        const removedCount = i - addedStart > 0 ? i - addedStart : 0;
-        const addedCount = addedStart - removedStart;
-        for (let j = 0; j < Math.max(0, addedCount - removedCount); j++) {
-          newLines.push(null);
-        }
-        for (let j = 0; j < Math.max(0, removedCount - addedCount); j++) {
-          oldLines.push(null);
-        }
-      } else if (line.type === "added") {
-        oldLines.push(null);
-        newLines.push(line);
-        i++;
-      }
-    }
-
-    // Filter if not showing unchanged
-    const maxLen = Math.max(oldLines.length, newLines.length);
-    const rows: { old: DiffLine | null; new: DiffLine | null }[] = [];
-    for (let j = 0; j < maxLen; j++) {
-      const oldLine = oldLines[j] || null;
-      const newLine = newLines[j] || null;
-      if (
-        showUnchanged ||
-        oldLine?.type !== "equal" ||
-        newLine?.type !== "equal"
-      ) {
-        rows.push({ old: oldLine, new: newLine });
-      }
-    }
-
-    return (
-      <div className="font-mono text-sm flex">
-        {/* Old version */}
-        <div className="w-1/2 border-r border-[hsl(var(--border-color))]">
-          <div className="px-2 py-1 bg-[hsl(var(--diff-remove-bg))] text-[hsl(var(--diff-remove-text))] text-xs font-medium border-b border-[hsl(var(--border-color))]">
-            {t('editor:versionHistory.versionPrefix')} {comparison.version1.number}
-          </div>
-          {rows.map((row, index) => (
-            <div
-              key={index}
-              className={`flex ${
-                row.old?.type === "removed"
-                  ? "diff-remove"
-                  : row.old === null
-                  ? "bg-[hsl(var(--bg-tertiary))]"
-                  : "bg-[hsl(var(--bg-primary))]"
-              }`}
-            >
-              {showLineNumbers && (
-                <span className="w-10 px-2 py-0.5 text-right text-[hsl(var(--text-secondary))] bg-[hsl(var(--bg-tertiary))] border-r border-[hsl(var(--border-color))] select-none">
-                  {row.old?.old_line || ""}
-                </span>
-              )}
-              <span
-                className={`flex-1 px-2 py-0.5 whitespace-pre-wrap break-all ${
-                  row.old?.type === "removed"
-                    ? "text-[hsl(var(--diff-remove-text))]"
-                    : row.old === null
-                    ? "text-[hsl(var(--text-secondary))]"
-                    : "text-[hsl(var(--text-primary))]"
-                }`}
-              >
-                {row.old?.content || " "}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        {/* New version */}
-        <div className="w-1/2">
-          <div className="px-2 py-1 bg-[hsl(var(--diff-add-bg))] text-[hsl(var(--diff-add-text))] text-xs font-medium border-b border-[hsl(var(--border-color))]">
-            {t('editor:versionHistory.versionPrefix')} {comparison.version2.number}
-          </div>
-          {rows.map((row, index) => (
-            <div
-              key={index}
-              className={`flex ${
-                row.new?.type === "added"
-                  ? "diff-add"
-                  : row.new === null
-                  ? "bg-[hsl(var(--bg-tertiary))]"
-                  : "bg-[hsl(var(--bg-primary))]"
-              }`}
-            >
-              {showLineNumbers && (
-                <span className="w-10 px-2 py-0.5 text-right text-[hsl(var(--text-secondary))] bg-[hsl(var(--bg-tertiary))] border-r border-[hsl(var(--border-color))] select-none">
-                  {row.new?.new_line || ""}
-                </span>
-              )}
-              <span
-                className={`flex-1 px-2 py-0.5 whitespace-pre-wrap break-all ${
-                  row.new?.type === "added"
-                    ? "text-[hsl(var(--diff-add-text))]"
-                    : row.new === null
-                    ? "text-[hsl(var(--text-secondary))]"
-                    : "text-[hsl(var(--text-primary))]"
-                }`}
-              >
-                {row.new?.content || " "}
-              </span>
-            </div>
-          ))}
-        </div>
       </div>
     );
   };
@@ -346,10 +201,10 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full min-h-0">
       {/* Toolbar */}
-      <div className="px-3 py-2 border-b border-[hsl(var(--border-color))] bg-[hsl(var(--bg-tertiary))] flex items-center justify-between">
-        <div className="flex items-center gap-3 text-sm">
+      <div className="px-3 py-2 border-b border-[hsl(var(--border-color))] bg-[hsl(var(--bg-tertiary))] flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3 text-sm">
           <span className="flex items-center gap-1 text-[hsl(var(--success-text))]">
             <Plus size={14} />
             {comparison.stats.lines_added} {t('editor:diff.linesAdded')}
@@ -364,7 +219,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1 text-sm text-[hsl(var(--text-secondary))] cursor-pointer">
             <input
               type="checkbox"
@@ -377,6 +232,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
 
           <div className="flex items-center border border-[hsl(var(--border-color))] rounded overflow-hidden">
             <button
+              type="button"
+              aria-pressed={viewMode === "unified"}
               onClick={() => setViewMode("unified")}
               className={`p-1.5 transition-colors ${
                 viewMode === "unified"
@@ -388,6 +245,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
               <Code size={14} />
             </button>
             <button
+              type="button"
+              aria-pressed={viewMode === "split"}
               onClick={() => setViewMode("split")}
               className={`p-1.5 transition-colors ${
                 viewMode === "split"
@@ -399,6 +258,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
               <Eye size={14} />
             </button>
             <button
+              type="button"
+              aria-pressed={viewMode === "inline"}
               onClick={() => setViewMode("inline")}
               className={`p-1.5 transition-colors ${
                 viewMode === "inline"
@@ -414,9 +275,14 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       </div>
 
       {/* Diff Content */}
-      <div className="flex-1 overflow-auto bg-[hsl(var(--bg-primary))]">
+      <div key={viewMode} className="flex-1 overflow-auto bg-[hsl(var(--bg-primary))]">
+        {!showUnchanged && !comparison.html_diff.some(line => line.type !== "equal") && (
+          <p className="p-6 text-center text-sm text-[hsl(var(--text-secondary))]">{t("versions:noTextChanges")}</p>
+        )}
         {viewMode === "unified" && renderUnifiedView()}
-        {viewMode === "split" && renderSplitView()}
+        {viewMode === "split" && (
+          <SplitVersionDiff comparison={comparison} showUnchanged={showUnchanged} showLineNumbers={showLineNumbers} />
+        )}
         {viewMode === "inline" && renderInlineView()}
       </div>
     </div>

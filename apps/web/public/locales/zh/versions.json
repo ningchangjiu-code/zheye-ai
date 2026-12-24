@@ -1,4 +1,10 @@
 {
+  "originalVersion": "原版 v{{version}}",
+  "revisedVersion": "新版 v{{version}}",
+  "comparePrevious": "与上一版对比",
+  "viewChanges": "查看改动",
+  "noTextChanges": "两版正文相同",
+  "snapshotUnavailable": "这次修改缺少可核对的版本，无法准确对比。",
   "title": "历史版本",
   "loading": "加载中…",
   "loadFailed": "历史版本没能加载，请重试",

@@ -1,4 +1,10 @@
 {
+  "originalVersion": "Bản gốc v{{version}}",
+  "revisedVersion": "Bản mới v{{version}}",
+  "comparePrevious": "So sánh với bản trước",
+  "viewChanges": "Xem thay đổi",
+  "noTextChanges": "Nội dung hai bản giống nhau.",
+  "snapshotUnavailable": "Không tìm thấy phiên bản khớp với lần chỉnh sửa này.",
   "title": "Lịch sử phiên bản",
   "loading": "Đang tải…",
   "loadFailed": "Không thể tải lịch sử phiên bản. Vui lòng thử lại.",

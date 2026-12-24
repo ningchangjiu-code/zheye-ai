@@ -1,4 +1,10 @@
 {
+  "originalVersion": "原版 v{{version}}",
+  "revisedVersion": "新版 v{{version}}",
+  "comparePrevious": "與上一版比較",
+  "viewChanges": "查看變更",
+  "noTextChanges": "兩版內文相同",
+  "snapshotUnavailable": "這次修改缺少可核對的版本，無法準確比較。",
   "title": "版本紀錄",
   "loading": "載入中…",
   "loadFailed": "版本紀錄無法載入，請重試",

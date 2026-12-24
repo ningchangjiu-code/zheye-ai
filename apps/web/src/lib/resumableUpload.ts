@@ -1,4 +1,5 @@
 import { authenticatedFetch, readApiError } from "./apiClient";
+import { sha256Hex } from "./sha256";
 
 export const RESUMABLE_THRESHOLD = 256 * 1024;
 export const MAX_TEXT_UPLOAD = 20 * 1024 * 1024;
@@ -16,11 +17,6 @@ interface UploadReceipt {
   id: string;
   chunk_size: number;
   received: number[];
-}
-
-async function digest(payload: ArrayBuffer) {
-  const hash = await crypto.subtle.digest("SHA-256", payload);
-  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function account() {
@@ -99,8 +95,8 @@ export async function prepareUpload(
   };
   const retry = () => report("retrying");
   report("preparing");
-  const sha256 = await digest(await file.arrayBuffer());
-  const scopeHash = await digest(new TextEncoder().encode(scope).buffer);
+  const sha256 = await sha256Hex(await file.arrayBuffer());
+  const scopeHash = await sha256Hex(new TextEncoder().encode(scope).buffer);
   const start = await postPart("/api/v1/uploads", JSON.stringify({
     filename: file.name, size: file.size, sha256, scope: `${kind}:${project}:${scopeHash}`,
   }), check, retry, combined);
@@ -121,7 +117,7 @@ export async function prepareUpload(
       const part = queue.shift()!;
       const chunk = file.slice(part * size, (part + 1) * size);
       const data = new FormData();
-      data.append("sha256", await digest(await chunk.arrayBuffer()));
+      data.append("sha256", await sha256Hex(await chunk.arrayBuffer()));
       let payload = chunk;
       if (typeof CompressionStream !== "undefined" && /\.(txt|md|markdown|json|csv|yaml|yml|log)$/i.test(file.name)) {
         const compressed = await new Response(chunk.stream().pipeThrough(new CompressionStream("gzip"))).blob();

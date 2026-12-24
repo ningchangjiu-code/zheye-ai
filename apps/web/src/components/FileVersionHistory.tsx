@@ -52,6 +52,7 @@ interface VersionRowProps {
   isRollingBack: boolean;
   t: (key: string, params?: Record<string, unknown>) => string;
   onSelectVersion: (versionNumber: number) => void;
+  onComparePrevious: (versionNumber: number) => void;
   onViewContent: (versionNumber: number) => void;
   onRollback: (versionNumber: number) => void;
 }
@@ -93,6 +94,7 @@ const VersionRow: React.FC<VersionRowProps> = ({
   isRollingBack,
   t,
   onSelectVersion,
+  onComparePrevious,
   onViewContent,
   onRollback,
 }) => {
@@ -108,6 +110,7 @@ const VersionRow: React.FC<VersionRowProps> = ({
       }`}
       onClick={() => onSelectVersion(version.version_number)}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onSelectVersion(version.version_number);
@@ -152,6 +155,19 @@ const VersionRow: React.FC<VersionRowProps> = ({
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[hsl(var(--text-secondary))]">
+        {version.version_number > 1 && (
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 min-h-9 md:min-h-7 text-[hsl(var(--accent-primary))] font-medium hover:underline"
+            onClick={(event) => {
+              event.stopPropagation();
+              onComparePrevious(version.version_number);
+            }}
+          >
+            <GitCompare size={14} />
+            {t("comparePrevious")}
+          </button>
+        )}
         <span className="inline-flex items-center gap-1 whitespace-nowrap">
           <Clock size={12} className="shrink-0" />
           {formatRelativeTime(version.created_at)}
@@ -225,6 +241,7 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
   const listHidden = isMobile && (showComparison || preview !== null);
   const listRequestGenerationRef = useRef(0);
   const fileContextGenerationRef = useRef(0);
+  const previewRequestRef = useRef(0);
   const translateRef = useRef(t);
 
   useEffect(() => {
@@ -322,26 +339,26 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
     }
   };
 
-  const handleCompare = async () => {
-    if (selectedVersions.length !== 2) return;
+  const handleCompare = async (numbers: number[]) => {
+    if (numbers.length !== 2) return;
 
     const fileContextGeneration = fileContextGenerationRef.current;
+    const request = ++previewRequestRef.current;
+    const isCurrent = () => fileContextGeneration === fileContextGenerationRef.current && request === previewRequestRef.current;
     setIsComparing(true);
+    setPreview(null);
     try {
-      const [v1, v2] = [...selectedVersions].sort((a, b) => a - b);
+      const [v1, v2] = [...numbers].sort((a, b) => a - b);
       const result = await fileVersionApi.compare(fileId, v1, v2);
-      if (fileContextGeneration !== fileContextGenerationRef.current) return;
+      if (!isCurrent()) return;
       setComparison(result);
-      setPreview(null);
       setShowComparison(true);
     } catch (err) {
-      if (fileContextGeneration !== fileContextGenerationRef.current) return;
+      if (!isCurrent()) return;
       logger.error("Failed to compare versions:", err);
       toast.error(translateRef.current('compareFailed'));
     } finally {
-      if (fileContextGeneration === fileContextGenerationRef.current) {
-        setIsComparing(false);
-      }
+      if (isCurrent()) setIsComparing(false);
     }
   };
 
@@ -415,12 +432,14 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
 
   const handleViewContent = async (versionNumber: number) => {
     const fileContextGeneration = fileContextGenerationRef.current;
+    const request = ++previewRequestRef.current;
+    setIsComparing(false);
     try {
       const response = await fileVersionApi.getVersionContent(
         fileId,
         versionNumber
       );
-      if (fileContextGeneration !== fileContextGenerationRef.current) return;
+      if (fileContextGeneration !== fileContextGenerationRef.current || request !== previewRequestRef.current) return;
       if (onViewContent) {
         onViewContent(response.content, versionNumber);
       } else {
@@ -429,7 +448,7 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
         setPreview({ content: response.content, versionNumber });
       }
     } catch (err) {
-      if (fileContextGeneration !== fileContextGenerationRef.current) return;
+      if (fileContextGeneration !== fileContextGenerationRef.current || request !== previewRequestRef.current) return;
       logger.error("Failed to get version content:", err);
       toast.error(translateRef.current('viewContentFailed', {
         defaultValue: '加载该版本失败，请重试',
@@ -442,8 +461,8 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
       <Modal
         open={open}
         onClose={handleClose}
-        size="xl"
-        className={`${showComparison || preview ? 'h-[min(80vh,720px)]' : 'max-h-[min(80vh,720px)]'} p-0 overflow-hidden`}
+        size={showComparison ? "full" : "xl"}
+        className={`${showComparison || preview ? 'h-[min(85vh,840px)]' : 'max-h-[min(80vh,720px)]'} p-0 overflow-hidden ${showComparison ? 'sm:!max-w-[1320px]' : ''}`}
         bodyClassName="p-0 flex flex-col overflow-hidden"
         ariaLabel={`${t('title')} - ${fileTitle}`}
         showCloseButton={false}
@@ -454,6 +473,9 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
           <div className="flex items-center gap-2">
             <History size={18} className="shrink-0 text-[hsl(var(--text-secondary))]" />
             <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">{t('title')}</h2>
+            {isComparing && !showComparison && selectedVersions.length !== 2 && (
+              <span role="status" className="text-sm text-[hsl(var(--text-secondary))]">{t('comparing')}</span>
+            )}
           </div>
           <p className="mt-1 break-words text-sm text-[hsl(var(--text-secondary))]">{fileTitle}</p>
         </div>
@@ -492,7 +514,7 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
               type="button"
               variant="primary"
               size={isMobile ? 'touch' : 'sm'}
-              onClick={handleCompare}
+              onClick={() => void handleCompare(selectedVersions)}
               disabled={isComparing}
               leftIcon={<GitCompare size={14} />}
             >
@@ -556,6 +578,10 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
                     isRollingBack={isRollingBack}
                     t={t}
                     onSelectVersion={handleSelectVersion}
+                    onComparePrevious={(number) => {
+                      setSelectedVersions([]);
+                      void handleCompare([number - 1, number]);
+                    }}
                     onViewContent={handleViewContent}
                     onRollback={handleRollback}
                   />
@@ -586,16 +612,25 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
           <div className="w-full md:w-2/3 min-w-0 flex flex-col bg-[hsl(var(--bg-primary))]">
             <div className="px-4 py-2 border-b border-[hsl(var(--border-color))] bg-[hsl(var(--bg-tertiary))] flex items-center justify-between">
               <span className="text-sm text-[hsl(var(--text-secondary))]">
-                {t('versionTo', { v1: comparison.version1.number, v2: comparison.version2.number })}
+                {isComparing ? t('comparing') : t('versionTo', { v1: comparison.version1.number, v2: comparison.version2.number })}
               </span>
               <IconButton
-                onClick={() => setShowComparison(false)}
+                onClick={() => {
+                  previewRequestRef.current++;
+                  setIsComparing(false);
+                  setShowComparison(false);
+                }}
                 label={t('closePreview', { defaultValue: '关闭预览' })}
                 icon={<X size={14} />}
               />
             </div>
-            <div className="flex-1 overflow-auto">
-              <DiffViewer comparison={comparison} />
+            <div hidden={isComparing} className="flex-1 min-h-0">
+              <DiffViewer
+                key={`${comparison.version1.number}-${comparison.version2.number}`}
+                comparison={comparison}
+                defaultViewMode="split"
+                changesOnly
+              />
             </div>
           </div>
         )}
@@ -623,7 +658,11 @@ export const FileVersionHistory: React.FC<FileVersionHistoryProps> = ({
                   </Button>
                 )}
                 <IconButton
-                  onClick={() => setPreview(null)}
+                  onClick={() => {
+                    previewRequestRef.current++;
+                    setIsComparing(false);
+                    setPreview(null);
+                  }}
                   label={t('closePreview', { defaultValue: '关闭预览' })}
                   icon={<X size={14} />}
                 />

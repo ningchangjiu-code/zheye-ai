@@ -1,4 +1,10 @@
 {
+  "originalVersion": "Original v{{version}}",
+  "revisedVersion": "Revised v{{version}}",
+  "comparePrevious": "Compare with previous version",
+  "viewChanges": "View changes",
+  "noTextChanges": "The text is identical in both versions.",
+  "snapshotUnavailable": "A matching snapshot is unavailable for this edit.",
   "title": "Version history",
   "loading": "Loading…",
   "loadFailed": "Couldn't load version history. Please try again.",
