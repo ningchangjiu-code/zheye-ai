@@ -119,7 +119,7 @@ AGENT_SSE_HEARTBEAT_INTERVAL_S = get_int_env("AGENT_SSE_HEARTBEAT_INTERVAL_S", 1
 # the last model call of the previous turn (measured, cached tokens included) exceeds this,
 # the next turn first attempts Stage 1 zero-LLM tool_archive compaction and falls back to
 # Stage 2 LLM handoff summary if Stage 1 does not free enough headroom.
-AGENT_LOOP_COMPACT_AT_TOKENS = get_int_env("AGENT_LOOP_COMPACT_AT_TOKENS", 300_000)
+AGENT_LOOP_COMPACT_AT_TOKENS = get_int_env("AGENT_LOOP_COMPACT_AT_TOKENS", 96_000)
 
 
 def _get_bool_env(name: str, default: bool) -> bool:

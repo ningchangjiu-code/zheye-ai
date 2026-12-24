@@ -106,6 +106,7 @@ export interface MessageSegment {
 }
 
 export interface StreamCompletionMeta {
+  interruptedRunId?: string;
   assistantMessageId?: string;
   createdAt?: string;
   sessionId?: string;

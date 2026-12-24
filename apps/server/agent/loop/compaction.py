@@ -7,8 +7,8 @@
 - **Stage 1（零 LLM 确定性 ``tool_archive``）**：在 ``AGENT_LOOP_TOOL_ARCHIVE_ENABLED`` 开启时，
   仅针对早于最近 ``AGENT_LOOP_TOOL_ARCHIVE_KEEP_RECENT_TURNS`` 个用户轮次的大体积（``>= 2000`` 字符）
   可重读只读工具输出（``query_files`` / ``read_skill_resource`` / ``load_skill``，绝不触碰写工具或错误结果）
-  替换为紧凑确定性归档回执。若节省量 ``>= AGENT_LOOP_TOOL_ARCHIVE_MIN_SAVINGS_TOKENS`` 且归档后总量
-  ``+ turn_input_tokens <= AGENT_LOOP_COMPACT_AT_TOKENS``，直接完成压缩（0 次模型调用、0 延迟、100% 无损对话）。
+  替换为紧凑确定性归档回执。节省量达到配置值和软门槛八分之一的较小值，且归档后总量
+  加上本轮输入仍在软门槛内时，直接完成压缩，无需调用模型。
 - **Stage 2（LLM 交接摘要兜底）**：若 Stage 1 未达准入条件，仍基于原始 ``history.items`` 回落到同模型交接摘要，
   以保住上游提示词前缀缓存（不改写中段历史）。校验非空、未截断且未混入工具调用标签，
   失败时附带精炼重试说明再试一次，仍失败就不压缩、照常跑这一轮。
@@ -144,6 +144,11 @@ def _is_user_turn_item(item: Any) -> bool:
     return not leading.startswith(_SYNTHETIC_USER_PREFIXES)
 
 
+def compaction_limit() -> int:
+    """先于服务层 40% 窗口的兜底裁剪进行归档和摘要。"""
+    return context_limit(agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS, 0.38)
+
+
 def archive_old_tool_results(
     history: LoopHistory,
     *,
@@ -178,15 +183,11 @@ def archive_old_tool_results(
         if min_output_chars is None
         else max(1, min_output_chars)
     )
+    compact_limit = compaction_limit() if compact_at_tokens is None else compact_at_tokens
     min_savings = (
-        agent_runtime.AGENT_LOOP_TOOL_ARCHIVE_MIN_SAVINGS_TOKENS
+        min(agent_runtime.AGENT_LOOP_TOOL_ARCHIVE_MIN_SAVINGS_TOKENS, max(1, compact_limit // 8))
         if min_savings_tokens is None
         else max(1, min_savings_tokens)
-    )
-    compact_limit = (
-        context_limit(agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS, 0.65)
-        if compact_at_tokens is None
-        else compact_at_tokens
     )
 
     if not history.items:
@@ -426,16 +427,26 @@ def should_compact(
     """
     if not history.items or not history.last_message_id:
         return False
-    limit = context_limit(agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS, 0.65) if threshold is None else threshold
-    measured = effective_history_provider_tokens(history) + max(0, extra_tokens)
+    limit = compaction_limit() if threshold is None else threshold
+    history_tokens = effective_history_provider_tokens(history)
+    measured = history_tokens + max(0, extra_tokens)
     if measured <= limit:
+        return False
+    # 摘要只能缩短历史。单次大附件挤过软门槛时，避免花一次调用去摘要很短的历史。
+    if threshold is None and history_tokens < limit // 3 and measured < context_limit(limit * 2, 0.60):
         return False
     if (
         history.compaction_skipped_at_tokens > 0
         and history.compaction_skipped_reason != SKIPPED_PROVIDER_ERROR
     ):
-        growth = AGENT_LOOP_COMPACT_RETRY_GROWTH_TOKENS if retry_growth is None else retry_growth
-        retry_at = min(history.compaction_skipped_at_tokens + growth, _MAX_SKIPPED_RETRY_CEILING_TOKENS)
+        growth = (
+            context_limit(AGENT_LOOP_COMPACT_RETRY_GROWTH_TOKENS, 0.08)
+            if retry_growth is None else retry_growth
+        )
+        retry_at = min(
+            history.compaction_skipped_at_tokens + growth,
+            context_limit(_MAX_SKIPPED_RETRY_CEILING_TOKENS, 0.65),
+        )
         return measured >= retry_at
     return True
 
@@ -604,8 +615,8 @@ async def compact_history(
         if not force_trim and source_effective_tokens <= budget_tokens:
             return source_items
         # 仅当实测/估算已超输入预算（或 400/413/422 超窗减半重试）时才折叠旧工具载荷，
-        # 避免在 300k–600k 正常压缩区因原始 JSON / 密文字符数误伤热 KV 前缀缓存。
-        trimmer_max_chars = max(200_000, int(budget_tokens * 1.5))
+        # 避免在正常压缩区因原始 JSON / 密文字符数误伤热 KV 前缀缓存。
+        trimmer_max_chars = max(1, int(budget_tokens * 1.5))
         return IntraRunToolOutputTrimmer(max_input_chars=trimmer_max_chars).trim_items(
             source_items, instructions_chars=len(system_prompt)
         )

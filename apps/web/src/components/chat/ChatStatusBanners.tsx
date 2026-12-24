@@ -158,6 +158,7 @@ export const ChatStreamErrorCard: React.FC<{
   isNetworkQuotaLimit: boolean;
   aiSendBlocked: boolean;
   canRetry: boolean;
+  onContinue?: () => void;
   isMobile: boolean;
   onRetry: () => void;
   onQuickDraftAction?: (action: "continue" | "split") => void;
@@ -170,6 +171,7 @@ export const ChatStreamErrorCard: React.FC<{
   isNetworkQuotaLimit,
   aiSendBlocked,
   canRetry,
+  onContinue,
   isMobile,
   onRetry,
   onQuickDraftAction,
@@ -185,6 +187,15 @@ export const ChatStreamErrorCard: React.FC<{
     errorCode === "ERR_AGENT_OUTPUT_TRUNCATED" ||
     errorCode === "ERR_AGENT_OUTPUT_REPEATEDLY_TRUNCATED";
   const isRepeatedlyTruncated = errorCode === "ERR_AGENT_OUTPUT_REPEATEDLY_TRUNCATED";
+  // streamErrorForAuthor appends the server's delivery receipts after the first line.
+  const showContinueHint = onContinue && (
+    errorCode === "ERR_AGENT_RUN_FAILED" || errorCode === "ERR_AGENT_UPSTREAM_UNAVAILABLE" ||
+    errorCode === "ERR_AGENT_UPSTREAM_RATE_LIMITED" || errorCode === "STREAM_CLOSED" ||
+    errorCode === "STREAM_ERROR"
+  );
+  const errorText = showContinueHint
+    ? error.replace(/^[^\n]*/, () => t("chat:panel.continueAvailable"))
+    : error;
   const showTruncatedQuickActions =
     isOutputTruncated &&
     !isLifetime &&
@@ -216,16 +227,16 @@ export const ChatStreamErrorCard: React.FC<{
           </p>
           {!isLifetime && !isAiQuotaLimit && !isNetworkQuotaLimit && (
             <p className="mt-0.5 text-[hsl(var(--text-primary))] text-xs leading-5 break-words whitespace-pre-line">
-              {aiSendBlocked ? t("chat:panel.streamErrorQuotaPaused") : error}
+              {aiSendBlocked ? t("chat:panel.streamErrorQuotaPaused") : errorText}
             </p>
           )}
-          {canRetry && (
+          {(canRetry || onContinue) && !showTruncatedQuickActions && (
             <button
               type="button"
-              onClick={onRetry}
+              onClick={onContinue ?? onRetry}
               className={`mt-2.5 ${CHAT_CARD_SECONDARY_BUTTON}`}
             >
-              {t("common:retry")}
+              {onContinue ? t("chat:workflow.actionContinue") : t("common:retry")}
             </button>
           )}
           {showTruncatedQuickActions && (

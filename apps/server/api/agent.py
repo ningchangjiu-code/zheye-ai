@@ -1367,6 +1367,10 @@ class AgentRequest(BaseModel):
     @field_validator("metadata")
     @classmethod
     def _bound_metadata(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if "resume_from" in value:
+            anchor = value["resume_from"]
+            if not isinstance(anchor, str) or not 1 <= len(anchor) <= 128 or "retry_unanswered" in value:
+                raise PydanticCustomError("invalid_continuation", "Invalid continuation reference")
         for key in _AGENT_METADATA_LIST_KEYS:
             items = value.get(key)
             if isinstance(items, list) and len(items) > AGENT_METADATA_MAX_LIST_ITEMS:
@@ -1544,8 +1548,9 @@ async def stream_request(
         from services.chat_session_service import generation_target
         from services.conversation_sources import check_sources
 
-        if body.session_id:
-            generation_target(check_session, body.project_id, user_id, body.session_id)
+        target = generation_target(check_session, body.project_id, user_id, body.session_id) if body.session_id else None
+        if "resume_from" in body.metadata and (target is None or body.ui_action is not None):
+            raise APIException(error_code=ErrorCode.VALIDATION_ERROR, status_code=422)
         check_sources(
             check_session, project_id=body.project_id, user_id=user_id,
             session_id=body.session_id, metadata=body.metadata,

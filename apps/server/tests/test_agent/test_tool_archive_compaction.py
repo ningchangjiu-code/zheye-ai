@@ -251,8 +251,9 @@ async def test_normal_turn_below_threshold_never_runs_tool_archive(db_session: S
 
 @pytest.mark.asyncio
 @pytest.mark.unit
-async def test_stage1_tool_archive_admits_skips_llm_and_preserves_protected_items():
+async def test_stage1_tool_archive_admits_skips_llm_and_preserves_protected_items(monkeypatch):
     """Stage 1 archives only older large successful read-only outputs and skips Stage 2 LLM call."""
+    monkeypatch.setattr(agent_runtime, "AGENT_LOOP_COMPACT_AT_TOKENS", 300_000)
     old_query_0 = _large_query_output("ch-1", "第一章 雾港", repeat=3000)
     old_query_1 = _large_query_output("ch-2", "第二章 来信", repeat=3000)
     old_skill = _large_skill_output("sk-1", "网文节奏控制", repeat=1200)
@@ -2190,7 +2191,7 @@ async def test_w3_stage1_tool_archive_restores_same_turn_and_evicts_next_turn_fi
             message="改一下第1章",
             session=db_session,
             session_id=chat.id,
-            metadata={"current_file_id": ch1.id},
+            metadata={"allow_project_memory_write": True, "current_file_id": ch1.id},
         ):
             pass
 
@@ -2233,7 +2234,7 @@ async def test_w3_stage1_tool_archive_restores_same_turn_and_evicts_next_turn_fi
             message="看第2章",
             session=db_session,
             session_id=chat.id,
-            metadata={"current_file_id": ch2.id},
+            metadata={"allow_project_memory_write": True, "current_file_id": ch2.id},
         ):
             pass
 
@@ -2268,7 +2269,7 @@ async def test_w3_stage1_tool_archive_restores_same_turn_and_evicts_next_turn_fi
         chat_session_id=chat.id,
         selected_skill_ids=None,
         message="回到第1章",
-        metadata={"current_file_id": ch1.id},
+        metadata={"allow_project_memory_write": True, "current_file_id": ch1.id},
         language="zh",
         expected_provider_key=provider_key,
         expected_tools_sha256=tools_sha,
@@ -2286,7 +2287,7 @@ async def test_w3_stage1_tool_archive_restores_same_turn_and_evicts_next_turn_fi
         chat_session_id=chat.id,
         selected_skill_ids=None,
         message="再次回到第1章",
-        metadata={"current_file_id": ch1.id},
+        metadata={"allow_project_memory_write": True, "current_file_id": ch1.id},
         language="zh",
         expected_provider_key=provider_key,
         expected_tools_sha256=tools_sha,
@@ -2510,7 +2511,7 @@ def test_b2_archived_skill_tool_calls_skip_cold_replay_rehydration_and_db_querie
 @pytest.mark.integration
 @pytest.mark.usefixtures("writing_prompt_configs")
 async def test_m1_stage1_admission_rechecks_restored_full_text_tokens(
-    db_session: Session,
+    db_session: Session, monkeypatch,
     fake_redis,  # noqa: ARG001 - patches wire_prefix_cache.get_redis_client + REDIS_URL
 ):
     """M1: When warm-cache dedup shrinks <turn_context> (e.g. 21k -> 1k tokens) and Stage 1 would
@@ -2525,6 +2526,7 @@ async def test_m1_stage1_admission_rechecks_restored_full_text_tokens(
     from models import File
     from services.features.file_version_service import content_sha256
 
+    monkeypatch.setattr(agent_runtime, "AGENT_LOOP_COMPACT_AT_TOKENS", 300_000)
     user, project, chat = _seed_user_project_chat(db_session, "m1_restored_admission")
     ch1_body = "第一章完整长正文，用于验证恢复全文后的准入复检。" * 1_500  # ~21k+ provider tokens
     ch1 = File(
@@ -2662,7 +2664,7 @@ async def test_m1_stage1_admission_rechecks_restored_full_text_tokens(
                 message="改写一下第1章",
                 session=db_session,
                 session_id=chat.id,
-                metadata={"current_file_id": ch1.id},
+                metadata={"allow_project_memory_write": True, "current_file_id": ch1.id},
             )
         ]
 

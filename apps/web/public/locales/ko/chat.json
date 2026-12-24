@@ -21,6 +21,7 @@
     "operation": "작업:",
     "resizeHandle": "드래그해 입력창 높이 조절 (더블클릭으로 초기화)",
     "streamErrorTitle": "생성이 중단되었어요",
+    "continueAvailable": "중단된 지점부터 이어갈 수 있어요. 먼저 파일 저장 상태를 확인할게요.",
     "accountRunsBusyTitle": "아직 새 작업을 시작할 수 없어요",
     "streamErrorQuotaPaused": "이번 턴은 끝까지 완료되지 않았지만 이미 저장된 내용은 안전해요. 오늘의 AI 대화 횟수를 모두 사용했으니 초기화된 뒤 이어서 진행해 주세요.",
     "quotaExceededTitle": "오늘의 무료 AI 대화 횟수를 모두 사용했어요",

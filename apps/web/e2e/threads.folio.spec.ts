@@ -30,11 +30,24 @@ async function mockThreads(page: Page) {
   } }));
   await page.route("**/api/v1/agent/runs/status**", route => route.fulfill({json: {state:"idle", run:null, runs:[]}}));
   await page.addInitScript(() => {
-    const state = window as typeof window & { sent: { session_id: string }[]; stops: string[]; push: (id: string, text: string) => void };
+    const state = window as typeof window & {
+      sent: { session_id: string }[];
+      stops: string[];
+      push: (id: string, text: string) => void;
+      interrupt: (id: string) => void;
+    };
     state.sent = [];
     state.stops = [];
     const connections = new Map<string, ReadableStreamDefaultController>();
     const encode = (frame: string) => new TextEncoder().encode(frame);
+    state.interrupt = id => {
+      const error = {
+        code: "ERR_AGENT_RUN_FAILED", retryable: true, message: "生成回复时发生错误，请重试",
+        unwritten_files: [{ id: "notes", title: "参考笔记" }],
+      };
+      connections.get(id)!.enqueue(encode("event: error\ndata: " + JSON.stringify(error) + "\n\n"));
+      connections.get(id)!.close();
+    };
     state.push = (id, text) => connections.get(id)!.enqueue(encode("event: content\ndata: " + JSON.stringify({text}) + "\n\n"));
     const original = window.fetch.bind(window);
     window.fetch = async (input, init) => {
@@ -65,6 +78,28 @@ async function mockThreads(page: Page) {
   await page.goto("/project/" + first.id);
   await expect(page.getByText("人物线里的守塔人")).toBeVisible();
 }
+
+test("continue an interrupted stream once with its receipt and keep the draft", async ({ page }) => {
+  await mockThreads(page);
+  const input = page.getByTestId("chat-input");
+  await input.fill("核对两份资料");
+  await input.press("Enter");
+  await expect(page.getByTestId("message-list")).toContainText("正在推演one");
+  await input.fill("先留在输入框");
+  await page.evaluate(() => (window as unknown as { interrupt(id: string): void }).interrupt("one"));
+  const alert = page.getByRole("alert").filter({ hasText: "参考笔记" });
+  await expect(alert).toBeVisible();
+  await expect(alert).not.toContainText("重试");
+  const requests = () => page.evaluate(() => (window as unknown as { sent: unknown[] }).sent);
+  expect(await requests()).toHaveLength(1);
+  await alert.getByRole("button", { name: "继续完成" }).click();
+  await expect.poll(requests).toHaveLength(2);
+  const [, continuation] = await requests();
+  expect(continuation).toMatchObject({ session_id: "one", metadata: { resume_from: "one" } });
+  expect(continuation).not.toHaveProperty("metadata.retry_unanswered");
+  expect(continuation).not.toHaveProperty("message", "核对两份资料");
+  await expect(input).toHaveValue("先留在输入框");
+});
 
 test("keep three independent SSE connections over book and tab switches, stop only one", async ({ page }) => {
   await mockThreads(page);

@@ -21,6 +21,7 @@
     "operation": "操作：",
     "resizeHandle": "ドラッグして入力欄の高さを調整（ダブルクリックでリセット）",
     "streamErrorTitle": "生成が中断されました",
+    "continueAvailable": "中断したところから続けられます。まずファイルの保存状況を確認します。",
     "accountRunsBusyTitle": "まだ新しいタスクを開始できません",
     "streamErrorQuotaPaused": "このターンは完了しませんでしたが、すでに保存された内容は保持されています。本日のAIメッセージ上限に達したため、リセット後に再開してください。",
     "quotaExceededTitle": "本日の無料AIメッセージを使い切りました",

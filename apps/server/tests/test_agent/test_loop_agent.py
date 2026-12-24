@@ -417,6 +417,37 @@ def _history(**kwargs):
 
 
 @pytest.mark.unit
+def test_compaction_precedes_window_trimming_but_skips_small_history_with_one_large_attachment():
+    from agent.core import llm_providers
+    from agent.loop.compaction import compaction_limit, should_compact
+
+    token = llm_providers.set_request_provider(SimpleNamespace(context_window=128_000))
+    try:
+        assert compaction_limit() == 48_640
+        assert should_compact(_history(last_prompt_tokens=51_201))
+        assert not should_compact(_history(last_prompt_tokens=12_000), extra_tokens=40_000)
+    finally:
+        llm_providers.reset_request_provider(token)
+
+
+@pytest.mark.unit
+def test_compaction_under_smaller_budget_can_use_free_archive_instead_of_paid_summary():
+    from agent.loop.compaction import archive_old_tool_results, should_compact
+
+    history = _history(last_prompt_tokens=99_000)
+    history.items[2]["output"] = json.dumps({
+        "status": "success", "data": [{"id": "old", "title": "资料", "content": "甲" * 25_000}],
+    }, ensure_ascii=False)
+    history.items.extend({"role": "user", "content": str(i)} for i in range(3))
+    assert should_compact(history)
+    archive = archive_old_tool_results(history)
+    assert archive.admitted
+    assert archive.saved_tokens > 15_000
+    assert archive.projected_after_tokens < 84_000
+    assert archive.items[-3:] == history.items[-3:]
+
+
+@pytest.mark.unit
 def test_compaction_triggers_on_measured_prompt_tokens():
     from agent.loop.compaction import should_compact
 

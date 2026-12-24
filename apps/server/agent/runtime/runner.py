@@ -1019,7 +1019,7 @@ async def run_native_streaming_agent(
         )
         turn_budget = _TurnBudgetController(
             run_meter,
-            trimmer=IntraRunToolOutputTrimmer(),
+            trimmer=IntraRunToolOutputTrimmer.for_model(turn_tools),
             max_turns=AGENT_TOOL_CALL_MAX_ITERATIONS,
             read_guard=read_guard,
             request_context=req_ctx,

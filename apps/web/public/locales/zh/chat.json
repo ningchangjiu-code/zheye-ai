@@ -21,6 +21,7 @@
     "operation": "操作：",
     "resizeHandle": "拖动调整输入区域高度（双击重置）",
     "streamErrorTitle": "这次生成中断了",
+    "continueAvailable": "可以从已有进度继续。继续时会先核对文件保存情况。",
     "accountRunsBusyTitle": "暂时不能开始新任务",
     "streamErrorQuotaPaused": "这一轮没做完，已经保存的内容不受影响。今天的 AI 消息用完了，额度恢复后再接着写。",
     "quotaExceededTitle": "今天的免费 AI 消息用完了",

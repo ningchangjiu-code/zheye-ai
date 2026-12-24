@@ -21,6 +21,7 @@
     "operation": "Operasi:",
     "resizeHandle": "Seret untuk mengubah tinggi area input (klik dua kali untuk atur ulang)",
     "streamErrorTitle": "Proses penulisan terhenti",
+    "continueAvailable": "Anda dapat melanjutkan dari titik terakhir. Saya akan memeriksa apa yang sudah tersimpan terlebih dahulu.",
     "accountRunsBusyTitle": "Belum dapat memulai tugas baru",
     "streamErrorQuotaPaused": "Putaran ini belum selesai; semua yang sudah tersimpan tetap aman. Kuota pesan AI hari ini sudah habis, jadi lanjutkan lagi setelah kuota kembali.",
     "quotaExceededTitle": "Kuota pesan AI gratis hari ini sudah habis",

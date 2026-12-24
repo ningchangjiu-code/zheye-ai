@@ -74,7 +74,7 @@ COMPACT_PROMPT = """现在做一次上下文检查点压缩：为后续继续创
 - 人物：每人写清身份、与主要人物的关系、大纲里首次出场的章节；另列「尚未出场、不得提前写」的人物和事件，以及大纲安排在后面章节的揭示。
 - 已确认的设定与世界观要点；大纲或人物的猜测、误会不要写成事实，标明是谁的猜测；玩笑、举例不是设定。
 - 连贯交接：近三章的关键事实与人物状态（位置、伤势、持有物、谁知道什么），下一章待兑现的承诺，活跃伏笔，连贯性风险；每章后文要呼应的一两个情节点。只取自文件现在的内容，不取已被覆盖的旧稿。
-- 已完成的进度和下一步。下一步只接续作者最近几条请求要求的事，不提议新建文件、新任务或笔记；作者没要求处理的疑点标「作者未要求处理，勿主动修改」，不要写成待办。
+- 已完成的进度和下一步。若有中断，保留已读资料的范围、可复用的结论、最后完成的步骤和待核验的保存状态。把暂定判断与确认事实分开。下一步只接续作者最近几条请求要求的事，不提议新建文件、新任务或笔记；作者没要求处理的疑点标「作者未要求处理，勿主动修改」，不要写成待办。
 - 事实只来自作者的消息、文件现在的内容和工具结果；拿不准的省略或标「未确认」。用词干净准确，直接写最终正确名称，不留拼写残片或中途自我纠正过程。
 篇幅随项目体量伸缩，精炼无水分。本步工具已禁用，只直接输出纯文本摘要本身，不要调用工具，严禁输出 <tool_call>、<invoke> 等协议标签。"""
 
@@ -85,7 +85,7 @@ COMPACT_PROMPT_EN = """Perform a context-checkpoint compaction now: write a clea
 - Characters: for each, state identity, relationships to main characters, and first outline appearance; separately list "Not yet introduced — do not reveal early" characters, events, and future-chapter reveals from the outline.
 - Confirmed worldbuilding and canon facts; distinguish guesses or misunderstandings (label whose assumption it is) from confirmed facts; jokes and hypothetical examples are not canon.
 - Continuity handoff: key facts and character states from the last three chapters (position, injuries, possessions, who knows what), promises the next chapter must pay off, active foreshadowing, and continuity risks; 1–2 callbacks per chapter. Take these strictly from current saved text (never overwritten drafts).
-- Completed progress and immediate next step: continue only what the author's latest messages requested; do not invent new files, tasks, or notes; mark any unrequested discrepancies as "Author has not asked to change — do not modify unsolicited" rather than as TODOs.
+- Completed progress and immediate next step. For interrupted work, keep source ranges already read, reusable findings, the last completed step and uncertain saves. Distinguish tentative ideas from confirmed facts. Continue only what the author's latest messages requested; do not invent new files, tasks, or notes; mark any unrequested discrepancies as "Author has not asked to change — do not modify unsolicited" rather than as TODOs.
 - Ground every fact solely in author messages, current file contents, and tool results; omit uncertain items or label them unconfirmed. Use clean final names with no typo fragments or mid-thought self-corrections.
 Scale length to project size; stay concise. Tools are disabled for this step: output ONLY the plain-text summary directly — do not call any tools and never emit `<tool_call>`, `<invoke>`, or `<parameter>` tags."""
 

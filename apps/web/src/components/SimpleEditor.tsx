@@ -129,7 +129,7 @@ export const SimpleEditor = ({
   const [findMatchCount, setFindMatchCount] = useState(0);
   const [annotationRecords, setAnnotationRecords] = useState<EditorAnnotationRecord[]>(() => readEditorAnnotations(fileMetadata));
   const [annotationQuote, setAnnotationQuote] = useState("");
-  const recognitionRef = useRef<{ start: () => void; stop: () => void; abort: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: ((event: unknown) => void) | null; onend: (() => void) | null; onerror: (() => void) | null } | null>(null);
+  const recognitionRef = useRef<{ start: () => void; stop: () => void; abort: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: ((event: unknown) => void) | null; onend: (() => void) | null; onerror: ((event: unknown) => void) | null } | null>(null);
 
   useEffect(() => {
     setPreferences(readEditorPreferences(projectId));
@@ -334,7 +334,7 @@ export const SimpleEditor = ({
   const toggleDictation = useCallback(() => {
     if (dictating) { recognitionRef.current?.stop(); return; }
     if (typeof window === "undefined") return;
-    type SpeechRecognitionLike = { start: () => void; stop: () => void; abort: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: ((event: unknown) => void) | null; onend: (() => void) | null; onerror: (() => void) | null };
+    type SpeechRecognitionLike = { start: () => void; stop: () => void; abort: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: ((event: unknown) => void) | null; onend: (() => void) | null; onerror: ((event: unknown) => void) | null };
     const host = window as Window & { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike };
     const SpeechRecognitionCtor = host.SpeechRecognition ?? host.webkitSpeechRecognition;
     if (!SpeechRecognitionCtor) { toast.info(english ? "Dictation is unavailable in this browser" : "当前浏览器不支持听写"); return; }

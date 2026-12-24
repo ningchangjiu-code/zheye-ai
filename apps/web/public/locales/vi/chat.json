@@ -21,6 +21,7 @@
     "operation": "Thao tác:",
     "resizeHandle": "Kéo để chỉnh chiều cao ô nhập (nhấp đúp để đặt lại)",
     "streamErrorTitle": "Quá trình tạo nội dung bị gián đoạn",
+    "continueAvailable": "Bạn có thể tiếp tục từ chỗ đã dừng. Tôi sẽ kiểm tra nội dung đã lưu trước.",
     "accountRunsBusyTitle": "Chưa thể bắt đầu tác vụ mới",
     "streamErrorQuotaPaused": "Lượt này chưa hoàn tất; mọi phần đã lưu đều được giữ nguyên. Tin nhắn AI hôm nay đã dùng hết, hãy tiếp tục khi hạn mức mở lại.",
     "quotaExceededTitle": "Bạn đã dùng hết tin nhắn AI miễn phí hôm nay",

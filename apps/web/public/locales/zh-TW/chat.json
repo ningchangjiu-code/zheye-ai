@@ -21,6 +21,7 @@
     "operation": "操作：",
     "resizeHandle": "拖曳調整輸入區域高度（連按兩下重設）",
     "streamErrorTitle": "此次生成已中斷",
+    "continueAvailable": "可以從目前的進度繼續。繼續時會先確認檔案儲存狀況。",
     "accountRunsBusyTitle": "暫時無法開始新任務",
     "streamErrorQuotaPaused": "這一輪尚未完成，已儲存的內容不受影響。今天的 AI 訊息額度已用完，待額度恢復後即可接著寫。",
     "quotaExceededTitle": "今天的免費 AI 訊息已用完",

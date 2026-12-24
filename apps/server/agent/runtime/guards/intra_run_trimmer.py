@@ -86,6 +86,16 @@ _TRACE_KEYS = frozenset({
 class IntraRunToolOutputTrimmer:
     """Append-only context safety valve applied before each model call."""
 
+    @classmethod
+    def for_model(cls, tools: list[dict[str, Any]]) -> IntraRunToolOutputTrimmer:
+        """Leave room for tool schemas, generation and tokenizer variance on smaller models."""
+        from agent.core.llm_providers import context_limit
+        from agent.loop.history import estimate_tools_schema_tokens
+
+        # Same conservative 1.5 chars/token estimate as the summary input budget.
+        tokens = context_limit(DEFAULT_MAX_INPUT_CHARS, 0.70) - estimate_tools_schema_tokens(tools)
+        return cls(max_input_chars=max(1, min(DEFAULT_MAX_INPUT_CHARS, int(tokens * 1.5))))
+
     def __init__(
         self,
         *,

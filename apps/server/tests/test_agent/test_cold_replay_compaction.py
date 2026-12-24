@@ -289,7 +289,7 @@ async def test_warm_wire_prefix_cache_hit_with_live_last_prompt_tokens_still_com
                 message="写第2章",
                 session=db_session,
                 session_id=chat.id,
-                metadata={},
+                metadata={"allow_project_memory_write": True},
             )
         ]
 
@@ -302,10 +302,11 @@ async def test_warm_wire_prefix_cache_hit_with_live_last_prompt_tokens_still_com
 
 @pytest.mark.unit
 def test_stage1_tool_archive_on_cold_replay_uses_actual_cold_tokens_not_stale_warm_floor(
-    db_session: Session,
+    db_session: Session, monkeypatch,
 ):
     """On cold DB replay, Stage 1 projected_after_tokens must use actual cold after_tokens,
     not stale warm DB prompt_tokens."""
+    monkeypatch.setattr(agent_runtime, "AGENT_LOOP_COMPACT_AT_TOKENS", 300_000)
     user, project, chat = _seed_user_project_chat(db_session, "cold_stage1_admission")
     base = datetime(2026, 11, 27, 21, 0, 0)
 
@@ -557,6 +558,7 @@ async def test_warm_skip_660k_cold_replay_below_threshold_clears_cache_and_allow
     monkeypatch.setenv("REDIS_URL", "redis://fake-test:6379/0")
     monkeypatch.setattr(wire_prefix_cache, "get_redis_client", lambda: fake_redis)
     wire_prefix_cache.reset_wire_prefix_cache_state()
+    monkeypatch.setattr(agent_runtime, "AGENT_LOOP_COMPACT_AT_TOKENS", 300_000)
     monkeypatch.setattr(agent_runtime, "AGENT_LOOP_TOOL_ARCHIVE_ENABLED", False)
 
     user, project, chat = _seed_user_project_chat(db_session, "warm_skip_660k_clear")
@@ -644,7 +646,7 @@ async def test_warm_skip_660k_cold_replay_below_threshold_clears_cache_and_allow
                 message="第T+1轮冷回放。",
                 session=db_session,
                 session_id=chat.id,
-                metadata={},
+                metadata={"allow_project_memory_write": True},
             )
         ]
 
@@ -692,7 +694,7 @@ async def test_warm_skip_660k_cold_replay_below_threshold_clears_cache_and_allow
                 message="第T+2轮热缓存超阈。",
                 session=db_session,
                 session_id=chat.id,
-                metadata={},
+                metadata={"allow_project_memory_write": True},
             )
         ]
 
@@ -801,7 +803,7 @@ async def test_warm_skip_660k_cold_replay_below_threshold_clears_cache_and_allow
                 message="继续检查。",
                 session=db_session,
                 session_id=chat2.id,
-                metadata={},
+                metadata={"allow_project_memory_write": True},
             )
         ]
 
@@ -1191,6 +1193,7 @@ async def test_warm_hit_just_below_300k_does_not_double_count_fixed_overhead(
     monkeypatch.setenv("REDIS_URL", "redis://fake-test:6379/0")
     monkeypatch.setattr(wire_prefix_cache, "get_redis_client", lambda: fake_redis)
     wire_prefix_cache.reset_wire_prefix_cache_state()
+    monkeypatch.setattr(agent_runtime, "AGENT_LOOP_COMPACT_AT_TOKENS", 300_000)
     monkeypatch.setattr(agent_runtime, "AGENT_LOOP_TOOL_ARCHIVE_ENABLED", False)
 
     user, project, chat = _seed_user_project_chat(db_session, "warm_297k_no_compact")
@@ -1255,7 +1258,7 @@ async def test_warm_hit_just_below_300k_does_not_double_count_fixed_overhead(
                 message="好，继续。",
                 session=db_session,
                 session_id=chat.id,
-                metadata={},
+                metadata={"allow_project_memory_write": True},
             )
         ]
 

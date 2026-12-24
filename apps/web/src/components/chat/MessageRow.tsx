@@ -66,6 +66,9 @@ export const MessageRow = React.memo(function MessageRow({
   const english = i18n?.language?.startsWith("en");
   const [editing, setEditing] = useState<string | null>(null);
   const anchor = message.backendMessageId || replyAnchor;
+  const showResume = !nextRole && !nextStepsBlocked && message.backendMessageId &&
+    (message.stopOutcome?.reason === 'error' || message.stopOutcome?.reason === 'client_disconnected') &&
+    onConversationAction;
   const selectedText = message.references?.selected_text;
   const uploadIds = message.references?.chat_attachment_ids;
   const uploadNames = message.references?.chat_upload_names;
@@ -352,6 +355,16 @@ export const MessageRow = React.memo(function MessageRow({
                 </button>
               )}
             </div>
+            {showResume && anchor && (
+              <button
+                type="button"
+                disabled={actionsBusy}
+                className={`mt-2 ${CHAT_CARD_PRIMARY_BUTTON}`}
+                onClick={() => void onConversationAction("continue", anchor)}
+              >
+                {t('workflow.actionContinue', { ns: 'chat' })}
+              </button>
+            )}
             {quietIncompleteCard && !nextStepsBlocked && (
               <div className="mt-2">
                 <button
@@ -455,7 +468,7 @@ export const MessageRow = React.memo(function MessageRow({
                   <button type="button" disabled={actionsBusy} className={actionStyle}
                     title={english ? "Regenerate in new branch" : "在新分支重新生成"}
                     onClick={() => void onConversationAction("retry", anchor)}><RotateCw size={14} /></button>
-                  {!nextRole && <button type="button" disabled={actionsBusy} className={actionStyle}
+                  {!nextRole && !showResume && <button type="button" disabled={actionsBusy} className={actionStyle}
                     title={english ? "Continue" : "继续生成"}
                     onClick={() => void onConversationAction("continue", anchor)}><Play size={14} /></button>}
                 </>)}

@@ -75,6 +75,27 @@ def test_default_constructor_is_a_1500k_safety_valve():
     assert trimmer.target_chars == 1_050_000
 
 
+def test_small_window_folds_older_reads_first_and_reserves_tool_schema_space():
+    from types import SimpleNamespace
+
+    from agent.core import llm_providers
+
+    token = llm_providers.set_request_provider(SimpleNamespace(context_window=128_000))
+    try:
+        trimmer = IntraRunToolOutputTrimmer.for_model([{"name": "read_files", "description": "读文件"}])
+    finally:
+        llm_providers.reset_request_provider(token)
+    assert trimmer.max_input_chars < 128_000 * 0.7 * 1.5
+    items = [
+        _fc("old", "read_files"), _fco("old", _read_output("a", "甲" * 80_000)),
+        _fc("new", "read_files"), _fco("new", _read_output("b", "乙" * 60_000)),
+    ]
+    result = trimmer.trim_items(items)
+    assert COMPACTION_REASON in result[1]["output"]
+    assert result[-1] == items[-1]
+    assert _chars(items) - _chars(result) > 75_000
+
+
 def test_regression_four_full_reads_and_a_search_pass_through_unchanged():
     """事故回归：4 次 query_files 全文读取（共 ~31k 字）+ 1 次 query_files 不得被改写。
 

@@ -113,6 +113,24 @@ async def _post_stream(client, token, project):
 
 
 @pytest.mark.asyncio
+async def test_invalid_continuation_cannot_start_a_new_session_or_replay_an_unanswered_request(client, db_session):
+    token, project, _ = await _login_with_project(client, db_session)
+    with patch("api.agent.quota_service.reserve_ai_conversation") as reserve:
+        for metadata in (
+            {"resume_from": "interrupted-run"},
+            {"resume_from": "interrupted-run", "retry_unanswered": True},
+            {"resume_from": []},
+        ):
+            response = await client.post(
+                "/api/v1/agent/stream",
+                json={"project_id": str(project.id), "message": "继续", "metadata": metadata},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert response.status_code == 422
+        reserve.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_offloaded_refund_preserves_charged_period(db_session):
     """Postgres-style threadpool refunds must target the reservation's day."""
     with (

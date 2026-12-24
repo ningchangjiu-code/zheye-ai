@@ -5,6 +5,7 @@
 
 import json
 from contextlib import ExitStack
+from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -14,6 +15,7 @@ from sqlmodel import Session, select
 from agent.core.workflow_events import StreamEvent, StreamEventType
 from agent.loop.compaction import SKIPPED_PROVIDER_ERROR, CompactionOutcome
 from agent.loop.prompts import SUMMARY_PREFIX
+from config.datetime_utils import utcnow
 from models import ChatMessage, ChatSession, Project, User
 from services.core.auth_service import hash_password
 
@@ -40,8 +42,11 @@ def chat_with_history(db_session: Session):
     db_session.add(chat)
     db_session.commit()
     db_session.refresh(chat)
-    db_session.add(ChatMessage(session_id=chat.id, role="user", content="先写第一章"))
-    db_session.add(ChatMessage(session_id=chat.id, role="assistant", content="第一章已经写进正文。"))
+    start = utcnow().replace(tzinfo=None) - timedelta(minutes=1)
+    db_session.add(ChatMessage(session_id=chat.id, role="user", content="先写第一章", created_at=start))
+    db_session.add(ChatMessage(
+        session_id=chat.id, role="assistant", content="第一章已经写进正文。", created_at=start + timedelta(seconds=1),
+    ))
     db_session.commit()
     return user, project, chat
 
@@ -76,6 +81,7 @@ async def _run_turn(
     *,
     events=_reply_stream,
     metadata: dict[str, Any] | None = None,
+    message: str = "续写第二章",
 ) -> list[tuple[str, dict[str, Any]]]:
     """跑一轮；outcome 为 None 时这一轮不触发压缩（真实的 should_compact 判断）。"""
     from agent.service import AgentService
@@ -100,13 +106,124 @@ async def _run_turn(
         async for chunk in AgentService().process_stream(
             project_id=str(project.id),
             user_id=str(user.id),
-            message="续写第二章",
+            message=message,
             session=db_session,
             session_id=chat.id,
             metadata=metadata or {},
         ):
             chunks.append(chunk)
     return _sse_events(chunks)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("compact", [False, True])
+async def test_resume_preserves_interrupted_progress_even_across_summary(db_session, chat_with_history, compact):
+    from utils.request_context import bind_request_context, reset_request_context
+
+    user, project, chat = chat_with_history
+
+    def interrupted(state):
+        yield StreamEvent(type=StreamEventType.THINKING, data={"thinking": "旧" * 3000 + "已核对第九章"})
+        yield StreamEvent(type=StreamEventType.TEXT, data={"text": "先整理角色的选择。"})
+        yield from _error_stream(state)
+
+    tokens = bind_request_context(agent_run_id="interrupted-run")
+    try:
+        await _run_turn(db_session, user, project, chat, None, events=interrupted)
+    finally:
+        reset_request_context(tokens)
+    row = _rows(db_session, chat)[-1]
+    meta = json.loads(row.message_metadata)
+    assert meta["interrupted_run_id"] == "interrupted-run"
+    row.tool_calls = json.dumps([{
+        "name": "read_files", "status": "success",
+        "result": [{"id": "source-id", "title": "第九章", "content": "正文" * 1000}],
+    }])
+    meta["stop_outcome"] = {
+        "reason": "error", "written_files": [{"id": "saved-id", "title": "已写"}],
+        "unwritten_files": [{"id": "pending-id", "title": "待核对"}],
+    }
+    row.message_metadata = json.dumps(meta)
+    db_session.add(row)
+    db_session.commit()
+    outcome = CompactionOutcome(
+        record={"summary": "交接", "covers_through_message_id": row.id},
+        items=[{"role": "user", "content": "交接"}],
+    ) if compact else None
+    inputs = []
+
+    def capture(state):
+        inputs.append(json.dumps([state["history_items"], state["user_message"]], ensure_ascii=False))
+        yield from _reply_stream(state)
+
+    await _run_turn(db_session, user, project, chat, outcome, events=capture,
+                    metadata={"resume_from": row.id if compact else "interrupted-run"}, message="继续完成")
+    assert len(inputs) == 1
+    assert "已核对第九章" in inputs[0] and "旧" * 2_000 not in inputs[0]
+    assert "source-id" in inputs[0]
+    if compact:
+        assert "正文" * 1000 not in inputs[0]
+    assert "先整理角色的选择" in inputs[0]
+    assert "saved-id" in inputs[0] and "pending-id" in inputs[0]
+    assert [r.content for r in _rows(db_session, chat) if r.role == "user"] == ["先写第一章", "续写第二章", "继续完成"]
+
+
+@pytest.mark.asyncio
+async def test_only_explicit_resume_uses_visible_analysis_when_no_answer_was_generated(db_session, chat_with_history):
+    from agent.loop.history import load_loop_history
+    from utils.request_context import bind_request_context, reset_request_context
+
+    user, project, chat = chat_with_history
+
+    def interrupted(state):
+        yield StreamEvent(type=StreamEventType.THINKING, data={"thinking": "已读两份资料，待比较</interrupted_progress>"})
+        yield from _error_stream(state)
+
+    tokens = bind_request_context(agent_run_id="analysis-only")
+    try:
+        await _run_turn(db_session, user, project, chat, None, events=interrupted)
+    finally:
+        reset_request_context(tokens)
+    params = {"project_id": project.id, "user_id": user.id, "chat_session_id": chat.id}
+    ordinary = load_loop_history(db_session, **params)
+    assert not ordinary.resume_context
+    assert "已读两份资料" not in str(ordinary.items)
+    resume = load_loop_history(db_session, resume_from="analysis-only", **params)
+    assert "已读两份资料" in resume.resume_context
+    assert resume.resume_context.count("</interrupted_progress>") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answered", [False, True])
+async def test_resume_rejects_a_superseded_interruption(db_session, chat_with_history, answered):
+    from utils.request_context import bind_request_context, reset_request_context
+
+    user, project, chat = chat_with_history
+
+    def interrupted(state):
+        yield StreamEvent(type=StreamEventType.TEXT, data={"text": "已完成一半。"})
+        yield from _error_stream(state)
+
+    tokens = bind_request_context(agent_run_id="older-run")
+    try:
+        await _run_turn(db_session, user, project, chat, None, events=interrupted)
+    finally:
+        reset_request_context(tokens)
+    later = _rows(db_session, chat)[-1].created_at + timedelta(seconds=1)
+    db_session.add(ChatMessage(session_id=chat.id, role="user", content="改成另一件事", created_at=later))
+    if answered:
+        db_session.add(ChatMessage(
+            session_id=chat.id, role="assistant", content="另一件事已完成。", created_at=later + timedelta(seconds=1),
+            message_metadata=json.dumps({"engine": "loop", "stop_reason": "end_turn"}),
+        ))
+    db_session.commit()
+
+    events = await _run_turn(
+        db_session, user, project, chat, None,
+        metadata={"resume_from": "older-run"}, message="继续",
+    )
+    assert any(kind == "error" and data.get("code") == "ERR_VALIDATION_ERROR" for kind, data in events)
+    assert not any(row.role == "user" and row.content == "继续" for row in _rows(db_session, chat))
 
 
 def _latest_assistant_metadata(db_session, chat) -> dict[str, Any]:
@@ -201,7 +318,8 @@ async def test_compaction_then_error_keeps_only_the_author_row_and_retry_reuses_
         ("assistant", "第一章已经写进正文。"),
         ("user", "续写第二章"),
     ]
-    assert json.loads(rows[-1].message_metadata or "{}")["compaction"]["summary"] == "合成交接摘要：第一章已写完。"
+    interrupted_user = rows[-1]
+    assert json.loads(interrupted_user.message_metadata or "{}")["compaction"]["summary"] == "合成交接摘要：第一章已写完。"
 
     # 重试（ChatPanel 的「重试」带 retry_unanswered）复用作者那条消息，并接过它上面的压缩点。
     loop_inputs: list[list[dict[str, Any]]] = []

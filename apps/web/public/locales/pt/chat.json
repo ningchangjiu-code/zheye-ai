@@ -21,6 +21,7 @@
     "operation": "Operação:",
     "resizeHandle": "Arraste para ajustar a altura da área de entrada (clique duas vezes para redefinir)",
     "streamErrorTitle": "A geração foi interrompida",
+    "continueAvailable": "Você pode continuar de onde parou. Primeiro vou conferir o que foi salvo.",
     "accountRunsBusyTitle": "Ainda não é possível iniciar uma nova tarefa",
     "streamErrorQuotaPaused": "Esta rodada não terminou; tudo o que já foi salvo permanece mantido. As mensagens de IA de hoje acabaram — retome assim que renovarem.",
     "quotaExceededTitle": "Você usou as mensagens de IA gratuitas de hoje",

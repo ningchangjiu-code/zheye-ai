@@ -56,6 +56,7 @@ export interface Message {
   id: string;
   /** Optional backend message ID used for feedback submission */
   backendMessageId?: string;
+  interrupted?: { sessionId: string | null; anchor?: string };
   /** Role of the message sender - 'user' or 'assistant' */
   role: 'user' | 'assistant';
   /** Text content of the message (may contain markdown for assistant messages) */

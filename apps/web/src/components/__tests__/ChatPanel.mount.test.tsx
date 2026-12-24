@@ -264,6 +264,8 @@ vi.mock('../../lib/api', () => ({
 }))
 
 type MockMessageInputProps = {
+  hideSuggestions?: boolean
+  externalDraft?: string
   aiSuggestions?: string[]
   suggestionDisplayState?: string
   onSend: (message: string, selectedSkillIds: string[]) => void | Promise<void>
@@ -343,9 +345,10 @@ vi.mock('../../lib/toast', () => ({
 
 import { ChatPanel, mergeEarlierHistoryMessages } from '../ChatPanel'
 import type { Message } from '../MessageList'
-import { createNewSession, getRecentMessages } from '../../lib/chatApi'
+import { bookKey, useWorkspaces } from '../../stores/threads'
+import { createNewSession, getRecentMessages, type ChatSession } from '../../lib/chatApi'
 
-/** An earlier exchange in the chat: opening it requests suggestions (a work's empty first chat shows the starter cards instead). */
+/** An earlier exchange in the current session. */
 function withEarlierTurn() {
   vi.mocked(getRecentMessages).mockResolvedValueOnce([{
     id: 'msg-earlier', session_id: 'session-1', role: 'assistant', content: '上一轮的回复',
@@ -626,7 +629,7 @@ describe('ChatPanel mount smoke', () => {
       expect(props.messages?.at(-1)?.displayItems).toEqual(mockStreamSnapshot.items)
     })
     await waitFor(() => expect(vi.mocked(getRecentMessages).mock.calls.length).toBeGreaterThanOrEqual(2))
-    expect(vi.mocked(getRecentMessages).mock.calls.at(-1)).toEqual(['project-1', 50])
+    expect(vi.mocked(getRecentMessages).mock.calls.at(-1)).toEqual(['project-1', 50, { sessionId: undefined, messageId: undefined }])
   })
 
   it('a finished reply drops 正在组装上下文 / 正在思考 but keeps the handoff line and text', async () => {
@@ -739,8 +742,7 @@ describe('ChatPanel mount smoke', () => {
       expect(vi.mocked(getRecentMessages)).toHaveBeenLastCalledWith(
         'project-1',
         50,
-        undefined,
-        'assistant-backend-1',
+        { sessionId: 'session-1', messageId: 'assistant-backend-1' },
       )
       const calls = mockMessageList.mock.calls
       const lastProps = calls[calls.length - 1]?.[0] as {
@@ -877,7 +879,7 @@ describe('ChatPanel mount smoke', () => {
       ])
       render(<ChatPanel />)
       // 成本兜底和每日条数用同一个标题与说明；错误码文案本身不再重复显示。
-      const card = await screen.findByTestId('chat-quota-card')
+      const card = await screen.findByRole('alert')
       await waitFor(() => expect(card).toHaveTextContent('今天的免费 AI 消息用完了'))
       expect(card).toHaveTextContent(/北京时间明天 00:00 恢复/)
       // No count it cannot back up (the badge says 2/10), and no second limit.
@@ -912,7 +914,7 @@ describe('ChatPanel mount smoke', () => {
     mockAgentStreamState.retryable = true
     withEarlierTurn()
     render(<ChatPanel />)
-    expect(await screen.findByTestId('chat-quota-card')).toBeInTheDocument()
+    await waitFor(() => expect(lastMessageInputProps().onBlockedSend).toBeTypeOf('function'))
     const alert = screen.getByRole('alert')
     expect(alert).toHaveTextContent('chat:panel.streamErrorTitle')
     expect(alert).toHaveTextContent('chat:panel.streamErrorQuotaPaused')
@@ -941,7 +943,7 @@ describe('ChatPanel mount smoke', () => {
       mockAgentStreamState.errorCode = 'ERR_QUOTA_AI_DAILY_COST_EXCEEDED'
       mockAgentStreamState.error = 'cost backstop'
       render(<ChatPanel />)
-      expect(await screen.findByTestId('chat-quota-card')).toBeInTheDocument()
+      expect(await screen.findByRole('alert')).toHaveTextContent('今天的免费 AI 消息用完了')
       expect(mockClearError).not.toHaveBeenCalled()
       await act(async () => {
         vi.advanceTimersByTime(3000)
@@ -1217,7 +1219,7 @@ describe('ChatPanel mount smoke', () => {
       expect(props.messages?.[1]?.stopOutcome).toEqual({
         reason: 'user_stopped', charged: false, savedOutput: false, removedFiles: ['第1章'], writtenFiles: [],
       })
-      expect(props.showDailyCount).toBe(true)
+      expect(props.showDailyCount).toBe(false)
     })
   })
 
@@ -1281,44 +1283,44 @@ describe('ChatPanel mount smoke', () => {
     expect(screen.queryByTestId('chat-resend-after-stop')).not.toBeInTheDocument()
   })
 
-  it('offers to write chapter 1 once the framework exists, sending it in one press', async () => {
-    mockGetProgress.mockResolvedValue([
-      { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true },
-    ])
+  it('leaves chapter creation to the author when the framework is ready', async () => {
+    mockGetProgress.mockResolvedValue([{ project_id: 'project-1', framework_ready: true }])
     render(<ChatPanel />)
-
-    fireEvent.click(await screen.findByTestId('next-step-start'))
-
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1))
-    const request = mockStartStream.mock.calls[0][0] as { message: string; metadata: Record<string, unknown> }
-    expect(request.message).toBe('按大纲写第一章正文')
-    expect(request.metadata.entry).toBe('next_step')
-    expect(request.metadata).not.toHaveProperty('generation_mode')
+    await waitFor(() => expect(mockGetProgress).toHaveBeenCalledWith('project-1'))
     expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
+    expect(mockStartStream).not.toHaveBeenCalled()
+    await act(async () => { await lastMessageInputProps().onSend('按大纲写第一章正文', []) })
+    expect(mockStartStream).toHaveBeenCalledTimes(1)
+    expect(mockStartStream.mock.calls[0][0].metadata.entry).not.toBe('next_step')
   })
 
-  it('keeps partial files and retry available without claiming the framework is ready during a stream error', async () => {
+  it('continues a partial round in its session without repeating the initial request or changing focus', async () => {
     // One completed character sheet makes framework_ready true even if the
     // interrupted round left its second character file empty.
     mockGetProgress.mockResolvedValue([
       { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true },
     ])
     render(<ChatPanel />)
-    await screen.findByTestId('next-step-card')
+    await screen.findByTestId('mock-message-input')
     await act(async () => { await lastMessageInputProps().onSend('补齐两个角色小传', []) })
     const toolCalls = [
       { id: 'created-1', name: 'create_file', status: 'success', result: { status: 'success', data: { id: 'filled', title: '林舟', file_type: 'character', content: '林舟的角色小传。' } } },
       { id: 'created-2', name: 'create_file', status: 'success', result: { status: 'success', data: { id: 'empty', title: '周念', file_type: 'character', content: '' } } },
     ]
-    mockAgentStreamState.error = '上游模型超时，本轮生成已中断。'
+    mockAgentStreamState.error = '生成回复时发生错误，请重试\n未确认保存《周念》'
+    mockAgentStreamState.errorCode = 'ERR_AGENT_RUN_FAILED'
     mockAgentStreamState.retryable = true
     await act(async () => {
-      await roundOptions().onComplete([{ id: 'files', type: 'tool_calls', toolCalls }], { partial: true })
+      streamOptions().onSessionStarted('partial-session')
+      await streamOptions().onComplete([{ id: 'files', type: 'tool_calls', toolCalls }], {
+        partial: true, sessionId: 'partial-session', interruptedRunId: 'partial-run',
+      })
     })
 
-    expect(screen.getByText('上游模型超时，本轮生成已中断。')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'common:retry' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('chat:panel.continueAvailable')
+    expect(screen.getByRole('alert')).toHaveTextContent('未确认保存《周念》')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('请重试')
+    expect(screen.queryByRole('button', { name: 'common:retry' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
     expect(lastMessageInputProps().sendDisabled).toBe(false)
     const props = mockMessageList.mock.calls.at(-1)?.[0] as {
@@ -1329,35 +1331,50 @@ describe('ChatPanel mount smoke', () => {
     act(() => props.onOpenFile('empty', 'character', '周念'))
     expect(mockProjectState.setSelectedItem).toHaveBeenCalledWith({ id: 'empty', type: 'character', title: '周念' })
 
-    // The real stream hook clears its error when a retry starts. Let the mock
-    // perform that same transition; the panel's retry path triggers the render.
+    // The real stream hook clears its error when a new round starts.
     mockStartStream.mockImplementationOnce(() => {
       mockAgentStreamState.error = null
       mockAgentStreamState.retryable = false
     })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-    fireEvent.click(screen.getByRole('button', { name: 'common:retry' }))
+    fireEvent.click(screen.getByRole('button', { name: 'chat:workflow.actionContinue' }))
     expect(mockStartStream).toHaveBeenCalledTimes(2)
-    expect(await screen.findByTestId('next-step-card')).toBeInTheDocument()
+    const continuation = mockStartStream.mock.calls[1][0]
+    expect(continuation.session_id).toBe('partial-session')
+    expect(continuation.message).toBe('chat:workflow.actionPrompt.continue')
+    expect(continuation.metadata.resume_from).toBe('partial-run')
+    expect(continuation.metadata.retry_unanswered).toBeUndefined()
+    expect(continuation.metadata.allow_project_memory_write).toBeUndefined()
+    expect(continuation.ui_action).toBeUndefined()
+    expect(lastMessageListProps().messages?.filter(message => message.content === '补齐两个角色小传')).toHaveLength(1)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('offers one way back after a refunded stop of the chapter-1 request, not two buttons for it', async () => {
-    mockGetProgress.mockResolvedValue([
-      { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true },
-    ])
+  it('resumes a saved interruption in place from the loaded reply ID', async () => {
+    vi.mocked(getRecentMessages).mockResolvedValueOnce([{
+      id: 'saved-reply', session_id: 'session-1', role: 'assistant', content: '已读完两份资料',
+      tool_calls: null, created_at: '2026-10-05T10:00:00Z',
+      metadata: JSON.stringify({ stop_outcome: { reason: 'error', charged: true, saved_output: false } }),
+    }] as never)
     render(<ChatPanel />)
-    fireEvent.click(await screen.findByTestId('next-step-start'))
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(lastMessageListProps().messages?.at(-1)?.content).toBe('已读完两份资料'))
+    const props = mockMessageList.mock.calls.at(-1)?.[0] as {
+      onConversationAction: (action: 'continue', id: string) => Promise<boolean>
+    }
+    await act(async () => { await props.onConversationAction('continue', 'saved-reply') })
+    expect(mockStartStream).toHaveBeenCalledWith(expect.objectContaining({
+      session_id: 'session-1', metadata: expect.objectContaining({ resume_from: 'saved-reply' }),
+    }))
+  })
 
-    // The stop is refunded; the progress refresh after the round finds the framework still ready.
-    await act(async () => {
-      await roundOptions().onComplete([], { stoppedByAuthor: true, producedOutput: false })
-    })
+  it('offers one explicit resend after a refunded stop with no output', async () => {
+    render(<ChatPanel />)
+    await waitFor(() => expect(lastMessageInputProps().sendDisabled).toBe(false))
+    await act(async () => { await lastMessageInputProps().onSend('按大纲写第一章正文', []) })
     act(() => roundOptions().onQuotaRefunded('stopped'))
     expect(await screen.findByTestId('chat-resend-after-stop')).toBeInTheDocument()
-    await act(async () => {})
-    expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
+    expect(screen.queryByTestId('chat-retry-unanswered')).not.toBeInTheDocument()
+    expect(mockStartStream).toHaveBeenCalledTimes(1)
   })
 
   const clarificationTurn = (id: string, created: string) => ({
@@ -1401,234 +1418,16 @@ describe('ChatPanel mount smoke', () => {
     mockGetProgress.mockResolvedValue([])
   })
 
-  it('offers chapter 1 again once the author answered and the next round ended without a question', async () => {
-    mockGetProgress.mockResolvedValue([
-      { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true },
-    ])
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([
-      clarificationTurn('a-1', '2026-10-10T03:55:18Z'),
-      { id: 'u-2', session_id: 'session-1', role: 'user', content: '先补第一章细纲', created_at: '2026-10-10T04:00:00Z' },
-      { id: 'a-2', session_id: 'session-1', role: 'assistant', content: '第一章细纲补好了。', created_at: '2026-10-10T04:01:00Z' },
-    ] as never)
+  it.each(['project-1', 'other-project', ''])('never starts a suggested task when saving a draft in %s', async project => {
+    mockGetProgress.mockResolvedValue([{ project_id: 'project-1', framework_ready: true }])
+    mockDraft.draft = '尚未发出的要求'
     render(<ChatPanel />)
-
-    expect(await screen.findByTestId('next-step-card')).toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('keeps the offer next to a plain-text AI question that is not a clarification card', async () => {
-    mockGetProgress.mockResolvedValue([
-      { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true },
-    ])
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([
-      { id: 'a-1', session_id: 'session-1', role: 'assistant', content: '大纲写好了。要我按这份大纲开始写第一章吗？', created_at: '2026-10-10T04:01:00Z' },
-    ] as never)
-    render(<ChatPanel />)
-
-    expect(await screen.findByTestId('next-step-card')).toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('hides the chapter-1 offer when a live round ends by asking the author a question', async () => {
-    mockGetProgress.mockResolvedValue([
-      { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true },
-    ])
-    render(<ChatPanel />)
-    expect(await screen.findByTestId('next-step-card')).toBeInTheDocument()
-
-    const options = capturedUseAgentStream.options as {
-      onWorkflowStopped?: (data: Record<string, unknown>) => void
-      onComplete?: (segments: unknown[], meta?: Record<string, unknown>) => Promise<void>
-    }
-    act(() => {
-      options.onWorkflowStopped?.({ reason: 'clarification_needed', question: '要我按默认设定先写第一章吗？' })
-    })
-    await act(async () => {
-      await options.onComplete?.([], {})
-    })
-    await act(async () => {})
-    expect(mockGetProgress.mock.calls.length).toBeGreaterThan(1)
-    expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('keeps the chapter-1 offer hidden after the author dismisses it', async () => {
-    mockGetProgress.mockResolvedValue([
-      { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true },
-    ])
-    render(<ChatPanel />)
-
-    await screen.findByTestId('next-step-card')
-    fireEvent.click(screen.getByText('chat:nextStep.dismiss'))
-
+    await screen.findByTestId('mock-message-input')
+    await act(async () => { notifyEditorContentSaved(project) })
+    expect(mockDraft.clearDraft).not.toHaveBeenCalled()
     expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
     expect(mockStartStream).not.toHaveBeenCalled()
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('remembers 先不用 for the project after a refresh or re-entry', async () => {
-    mockGetProgress.mockResolvedValue([
-      { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true },
-    ])
-    const first = render(<ChatPanel />)
-    await screen.findByTestId('next-step-card')
-    fireEvent.click(screen.getByText('chat:nextStep.dismiss'))
-    first.unmount()
-
-    // A fresh mount is what a page reload or leaving and coming back does.
-    const second = render(<ChatPanel />)
-    await waitFor(() => expect(mockGetProgress).toHaveBeenCalledTimes(2))
-    await act(async () => {})
-    expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
-    second.unmount()
-
-    // Control: the same mount without the remembered 先不用 shows the card again.
-    localStorage.removeItem('zenstory_next_step_dismissed_project-1')
-    render(<ChatPanel />)
-    expect(await screen.findByTestId('next-step-card')).toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  const frameworkReady = [{ project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true }]
-  const proseWritten = [{ project_id: 'project-1', written_units: 1, word_count: 800, framework_ready: false }]
-
-  it('drops the chapter-1 offer as soon as the author saves prose by hand, without waiting for a round', async () => {
-    mockGetProgress.mockResolvedValue(frameworkReady)
-    render(<ChatPanel />)
-    expect(await screen.findByTestId('next-step-card')).toBeInTheDocument()
-    const callsBeforeSave = mockGetProgress.mock.calls.length
-
-    mockGetProgress.mockResolvedValue(proseWritten)
-    await act(async () => { notifyEditorContentSaved('project-1') })
-
-    await waitFor(() => expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument())
-    expect(mockGetProgress.mock.calls.length).toBe(callsBeforeSave + 1)
-    expect(mockGetProgress).toHaveBeenLastCalledWith('project-1')
-    expect(mockStartStream).not.toHaveBeenCalled()
-
-    // Once the card is gone, later saves (autosave while typing) ask for nothing more.
-    await act(async () => { notifyEditorContentSaved('project-1') })
-    await act(async () => {})
-    expect(mockGetProgress.mock.calls.length).toBe(callsBeforeSave + 1)
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('ignores saves for another project or without a project id', async () => {
-    mockGetProgress.mockResolvedValue(frameworkReady)
-    render(<ChatPanel />)
-    expect(await screen.findByTestId('next-step-card')).toBeInTheDocument()
-    const callsBeforeSave = mockGetProgress.mock.calls.length
-
-    mockGetProgress.mockResolvedValue(proseWritten)
-    await act(async () => {
-      notifyEditorContentSaved('other-project')
-      notifyEditorContentSaved('')
-    })
-    await act(async () => {})
-
-    expect(mockGetProgress.mock.calls.length).toBe(callsBeforeSave)
-    expect(screen.getByTestId('next-step-card')).toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('asks for no progress on save while the framework is not ready and no offer is showing', async () => {
-    // An earlier turn: no starter card either (the example card re-reads the progress on save).
-    withEarlierTurn()
-    mockGetProgress.mockResolvedValue([
-      { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: false },
-    ])
-    render(<ChatPanel />)
-    await waitFor(() => expect(mockGetProgress).toHaveBeenCalledTimes(1))
-    await act(async () => {})
-    expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
-
-    await act(async () => { notifyEditorContentSaved('project-1') })
-    await act(async () => {})
-    expect(mockGetProgress).toHaveBeenCalledTimes(1)
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('a slower progress answer from before the save cannot bring the chapter-1 offer back', async () => {
-    mockGetProgress.mockResolvedValue(frameworkReady)
-    render(<ChatPanel />)
-    expect(await screen.findByTestId('next-step-card')).toBeInTheDocument()
-
-    // The round-end refresh leaves first but answers last, with the pre-save state.
-    let resolveRoundEnd: (value: unknown) => void = () => {}
-    mockGetProgress.mockImplementationOnce(() => new Promise((resolve) => { resolveRoundEnd = resolve }) as never)
-    await act(async () => {
-      await roundOptions().onComplete([], {})
-    })
-    mockGetProgress.mockResolvedValue(proseWritten)
-    await act(async () => { notifyEditorContentSaved('project-1') })
-    await waitFor(() => expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument())
-
-    await act(async () => { resolveRoundEnd(frameworkReady) })
-    await act(async () => {})
-    expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('asks for no progress on save after the author said 先不用 to the chapter-1 offer', async () => {
-    withEarlierTurn()
-    mockGetProgress.mockResolvedValue(frameworkReady)
-    render(<ChatPanel />)
-    await screen.findByTestId('next-step-card')
-    fireEvent.click(screen.getByText('chat:nextStep.dismiss'))
-    const callsBeforeSave = mockGetProgress.mock.calls.length
-
-    await act(async () => { notifyEditorContentSaved('project-1') })
-    await act(async () => {})
-    expect(mockGetProgress.mock.calls.length).toBe(callsBeforeSave)
-    expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('a save does not bring the chapter-1 offer back while the AI waits for an answer', async () => {
-    mockGetProgress.mockResolvedValue(frameworkReady)
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([
-      clarificationTurn('a-1', '2026-10-10T03:55:18Z'),
-    ] as never)
-    render(<ChatPanel />)
-    await waitFor(() => expect(screen.getByTestId('mock-message-list')).toBeInTheDocument())
-    await act(async () => {})
-    expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
-
-    await act(async () => { notifyEditorContentSaved('project-1') })
-    await act(async () => {})
-    expect(screen.queryByTestId('next-step-card')).not.toBeInTheDocument()
-    mockGetProgress.mockResolvedValue([])
-  })
-
-  it('drops the suggestion chips that repeat the chapter-1 card, keeping the others', async () => {
-    vi.mocked(fetchSuggestions).mockResolvedValueOnce([
-      '写第一章，老周还剩七天',
-      '先补陈越的角色卡',
-      '调整大纲的节奏',
-    ])
-    mockGetProgress.mockResolvedValue([
-      { project_id: 'project-1', written_units: 0, word_count: 0, framework_ready: true },
-    ])
-    withEarlierTurn()
-    render(<ChatPanel />)
-    await screen.findByTestId('next-step-card')
-
-    // The chips MessageInput would show: what ChatPanel passes, minus what it asks to hide.
-    const chips = () => {
-      const { aiSuggestions, hideSuggestion } = lastMessageInputProps() as unknown as {
-        aiSuggestions: string[]
-        hideSuggestion?: (suggestion: string) => boolean
-      }
-      return hideSuggestion ? aiSuggestions.filter((s) => !hideSuggestion(s)) : aiSuggestions
-    }
-    await waitFor(() => expect(chips()).toEqual(['先补陈越的角色卡', '调整大纲的节奏']))
-    // The same filter covers the fallback pool, whose 「开始创作第一章」 repeats the card too.
-    expect((lastMessageInputProps() as unknown as { hideSuggestion?: (s: string) => boolean }).hideSuggestion?.('开始创作第一章')).toBe(true)
-
-    // Once the author says 先不用, the card is gone and the chip is the way back in.
-    fireEvent.click(screen.getByText('chat:nextStep.dismiss'))
-    await waitFor(() => expect(chips()).toEqual(['写第一章，老周还剩七天', '先补陈越的角色卡', '调整大纲的节奏']))
-    mockGetProgress.mockResolvedValue([])
+    expect(fetchSuggestions).not.toHaveBeenCalled()
   })
 
   describe('after the author clicks 停止生成', () => {
@@ -1770,71 +1569,19 @@ describe('ChatPanel mount smoke', () => {
       }
     })
 
-    it("leaving mid-round saves the editor first and, if that fails, stops naming the open file before leaving", async () => {
-      const flush = vi.fn(async () => 'failed')
-      setOpenEditorFlush(flush, null, () => 'ch-typed')
-      const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
-      const order: string[] = []
-      mockStop.mockImplementation(async () => { order.push('stop') })
-      back.mockImplementation(() => { order.push('leave') })
+    it.each(['saved', 'failed', 'no-editor'])('keeps the server round running after navigating away (%s)', async result => {
+      const flush = vi.fn(async () => result)
+      if (result !== 'no-editor') setOpenEditorFlush(flush, null, () => 'ch-typed')
+      mockAgentStreamState.isStreaming = true
+      const view = render(<ChatPanel />)
       try {
-        mockAgentStreamState.isStreaming = true
-        render(<ChatPanel />)
-        await waitFor(() => expect(screen.getByTestId('mock-message-list')).toBeInTheDocument())
-        // Browser Back while generating opens the leave confirmation.
+        await screen.findByTestId('mock-stop-button')
         act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: null })) })
-        fireEvent.click(await screen.findByTestId('leave-dialog-leave'))
-        await waitFor(() => expect(order).toEqual(['stop', 'leave']))
-        expect(flush).toHaveBeenCalledTimes(1)
-        // keepalive: leaving may unload the document, and the stop has to outlive it.
-        expect(mockStop).toHaveBeenCalledWith({ keepFileIds: ['ch-typed'], keepalive: true })
+        expect(screen.queryByTestId('leave-dialog-leave')).not.toBeInTheDocument()
+        view.unmount()
+        expect(mockStop).not.toHaveBeenCalled()
       } finally {
         setOpenEditorFlush(null)
-        back.mockRestore()
-        mockStop.mockReset()
-        mockAgentStreamState.isStreaming = false
-      }
-    })
-
-    it('leaving mid-round after the editor saved stops the round in a request that outlives the page', async () => {
-      const flush = vi.fn(async () => 'saved')
-      setOpenEditorFlush(flush, null, () => 'ch-typed')
-      const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
-      try {
-        mockAgentStreamState.isStreaming = true
-        render(<ChatPanel />)
-        await waitFor(() => expect(screen.getByTestId('mock-message-list')).toBeInTheDocument())
-        act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: null })) })
-        fireEvent.click(await screen.findByTestId('leave-dialog-leave'))
-        await waitFor(() => expect(back).toHaveBeenCalled())
-        expect(flush).toHaveBeenCalledTimes(1)
-        // A dropped connection no longer ends the round, and Back to a page outside the
-        // app unloads the document without unmounting the chat: the stop is sent here.
-        expect(mockStop).toHaveBeenCalledTimes(1)
-        expect(mockStop).toHaveBeenCalledWith({ keepalive: true })
-      } finally {
-        setOpenEditorFlush(null)
-        back.mockRestore()
-        mockStop.mockReset()
-        mockAgentStreamState.isStreaming = false
-      }
-    })
-
-    it('leaving mid-round with no editor to save stops the round before leaving', async () => {
-      setOpenEditorFlush(null)
-      const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
-      try {
-        mockAgentStreamState.isStreaming = true
-        render(<ChatPanel />)
-        await waitFor(() => expect(screen.getByTestId('mock-message-list')).toBeInTheDocument())
-        act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: null })) })
-        fireEvent.click(await screen.findByTestId('leave-dialog-leave'))
-        await waitFor(() => expect(back).toHaveBeenCalled())
-        expect(mockStop).toHaveBeenCalledTimes(1)
-        expect(mockStop).toHaveBeenCalledWith({ keepalive: true })
-      } finally {
-        back.mockRestore()
-        mockStop.mockReset()
         mockAgentStreamState.isStreaming = false
       }
     })
@@ -1969,124 +1716,29 @@ describe('ChatPanel mount smoke', () => {
     )
   })
 
-  describe('新对话 pressed while the AI is writing', () => {
-    const newChatButton = () => screen.getByRole('button', { name: 'chat:panel.newSession' })
-
-    afterEach(() => {
-      mockStop.mockReset()
-      mockReset.mockReset()
-      mockWhenStreamClosed.mockReset()
-      mockWhenStreamClosed.mockImplementation(async () => {})
-      mockAgentStreamState.isStreaming = false
-    })
-
-    it('asks first, then ends the round through the server stop before starting the new chat', async () => {
-      let closeStream: () => void = () => {}
-      mockWhenStreamClosed.mockImplementation(() => new Promise<void>((resolve) => { closeStream = resolve }))
-      const order: string[] = []
-      mockStop.mockImplementation(async () => { order.push('stop') })
-      mockReset.mockImplementation(() => { order.push('reset') })
-      vi.mocked(createNewSession).mockImplementation(async () => {
-        order.push('new-session')
-        return { id: 'session-2' } as never
-      })
-      mockAgentStreamState.isStreaming = true
-      render(<ChatPanel />)
-      await waitFor(() => expect(screen.getByTestId('mock-message-list')).toBeInTheDocument())
-      order.length = 0
-
-      fireEvent.click(newChatButton())
-      expect(await screen.findByTestId('new-chat-while-generating-dialog')).toBeInTheDocument()
-      // Nothing is cut off before the author answers.
-      expect(order).toEqual([])
-
-      fireEvent.click(screen.getByTestId('new-chat-dialog-confirm'))
-      await waitFor(() => expect(order).toEqual(['stop']))
-      expect(screen.queryByTestId('new-chat-while-generating-dialog')).not.toBeInTheDocument()
-      // The new chat waits until the stopped round has finished on the server (stop card,
-      // done, refund), so the round is settled as an author stop, not a dropped connection.
-      await waitFor(() => expect(mockWhenStreamClosed).toHaveBeenCalled())
-      expect(createNewSession).not.toHaveBeenCalled()
-
-      await act(async () => { closeStream() })
-      await waitFor(() => expect(order).toEqual(['stop', 'new-session', 'reset']))
-    })
-
-    it('keeps sending blocked after done until the new chat has started', async () => {
-      // Between `done` and the stream closing (refund, placeholder clean-up) isStreaming is
-      // already false. A message sent then would start in the old session and be cut off by
-      // the new chat's reset() with no confirmation.
-      let closeStream: () => void = () => {}
-      mockWhenStreamClosed.mockImplementation(() => new Promise<void>((resolve) => { closeStream = resolve }))
-      mockAgentStreamState.isStreaming = true
-      const { rerender } = render(<ChatPanel />)
-      await waitFor(() => expect(screen.getByTestId('mock-message-list')).toBeInTheDocument())
-
-      fireEvent.click(newChatButton())
-      fireEvent.click(await screen.findByTestId('new-chat-dialog-confirm'))
-      await waitFor(() => expect(mockWhenStreamClosed).toHaveBeenCalled())
-
-      // `done` arrived: the hook reports the round as over while its stream is still open.
-      mockAgentStreamState.isStreaming = false
-      rerender(nextChatPanel())
-      await waitFor(() => expect(lastMessageInputProps().sendDisabled).toBe(true))
-      expect(lastMessageInputProps().isStopping).toBe(true)
-      expect(lastMessageInputProps().onCancel).toBeTypeOf('function')
-      await act(async () => { await lastMessageInputProps().onSend('再写一段', []) })
-      expect(mockStartStream).not.toHaveBeenCalled()
-      expect(mockDraft.clearDraft).not.toHaveBeenCalled()
-
-      await act(async () => { closeStream() })
-      await waitFor(() => expect(createNewSession).toHaveBeenCalledTimes(1))
-      await waitFor(() => expect(lastMessageInputProps().sendDisabled).toBe(false))
-      expect(lastMessageInputProps().isStopping).toBe(false)
-    })
-
-    it('keeps the round going when the author chooses to wait', async () => {
-      mockAgentStreamState.isStreaming = true
-      render(<ChatPanel />)
-      await waitFor(() => expect(screen.getByTestId('mock-message-list')).toBeInTheDocument())
-      const resetsAfterMount = mockReset.mock.calls.length
-
-      fireEvent.click(newChatButton())
-      fireEvent.click(await screen.findByTestId('new-chat-dialog-stay'))
-
-      expect(screen.queryByTestId('new-chat-while-generating-dialog')).not.toBeInTheDocument()
-      expect(mockStop).not.toHaveBeenCalled()
-      expect(mockReset).toHaveBeenCalledTimes(resetsAfterMount)
-      expect(createNewSession).not.toHaveBeenCalled()
-    })
-
-    it('keeps a committed new chat when its auxiliary suggestions reject', async () => {
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await waitFor(() => expect(fetchSuggestions).toHaveBeenCalledTimes(1))
-      await act(async () => { await Promise.resolve() })
-      // Exercise a fresh auxiliary request rather than a valid project-cache hit.
-      localStorage.removeItem('zenstory_suggestions_cache_project-1')
-      vi.mocked(fetchSuggestions).mockRejectedValueOnce(new Error('Auxiliary suggestions unavailable'))
-      fireEvent.click(newChatButton())
-      await waitFor(() => expect(fetchSuggestions).toHaveBeenCalledTimes(2))
-      await act(async () => { await Promise.resolve() })
+  it.each([true, false])('opens an independent thread without stopping the previous round (streaming=%s)', async running => {
+    const book = bookKey('test-user', 'project-1')
+    const first = { id: 'one', project_id: 'project-1', user_id: 'test-user', title: '第一轮' } as ChatSession
+    const second = { ...first, id: 'two', title: '新的对话' }
+    useWorkspaces.setState({ [book]: { owner: 'test-user', project: 'project-1', tabs: [first], active: first, full: false } })
+    vi.mocked(createNewSession).mockResolvedValueOnce(second)
+    mockAgentStreamState.isStreaming = running
+    const view = render(<ChatPanel />)
+    try {
+      const button = await screen.findByRole('button', { name: 'chat:panel.newSession' })
+      fireEvent.click(button)
+      await waitFor(() => expect(useWorkspaces.getState()[book].active?.id).toBe('two'))
+      expect(useWorkspaces.getState()[book].tabs.map(tab => tab.id)).toEqual(['one', 'two'])
       expect(createNewSession).toHaveBeenCalledTimes(1)
-      expect(getRecentMessages).toHaveBeenCalledTimes(1)
-      expect(toast.error).not.toHaveBeenCalled()
-      expect(newChatButton()).toHaveAttribute('aria-busy', 'false')
-      expect(newChatButton()).toHaveAttribute('title', 'chat:panel.alreadyNewSession')
-      expect(newChatButton()).toBeDisabled()
-    })
-
-    it('starts the new chat right away when nothing is generating', async () => {
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await screen.findByTestId('mock-message-list')
-
-      fireEvent.click(newChatButton())
-
-      await waitFor(() => expect(createNewSession).toHaveBeenCalledTimes(1))
-      expect(screen.queryByTestId('new-chat-while-generating-dialog')).not.toBeInTheDocument()
       expect(mockStop).not.toHaveBeenCalled()
-    })
+      expect(mockStartStream).not.toHaveBeenCalled()
+      expect(fetchSuggestions).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      useWorkspaces.setState({}, true)
+      localStorage.removeItem(book)
+      mockAgentStreamState.isStreaming = false
+    }
   })
 
   it('never pairs a refund note with the used-up card, which would hint at a second limit', async () => {
@@ -2103,544 +1755,48 @@ describe('ChatPanel mount smoke', () => {
     expect(screen.queryByText('这次出错不计入今日 AI 消息。')).not.toBeInTheDocument()
   })
 
-  it('limits automatic quota prompts per account period while explicit blocked sends still explain', async () => {
-    mockAgentStreamState.errorCode = 'ERR_QUOTA_AI_CONVERSATIONS_EXCEEDED'
-    mockAgentStreamState.error = 'quota exceeded'
-    const first = render(<ChatPanel />)
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'common:closeModal' }))
-    first.unmount()
-    render(<ChatPanel />)
-    await screen.findByTestId('chat-quota-card')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    await act(async () => { await lastMessageInputProps().onSend('保留我的新稿', []) })
-    expect(await screen.findByRole('dialog')).toBeVisible()
-    expect(mockDraft.saveDraft).toHaveBeenCalledWith('保留我的新稿')
-    expect(mockStartStream).not.toHaveBeenCalled()
-  })
-
-  it('does not reopen a refused quota prompt when the same Beijing reset arrives as ISO data', async () => {
-    mockQuota.value = null as never
-    mockAgentStreamState.errorCode = 'ERR_QUOTA_AI_CONVERSATIONS_EXCEEDED'
-    mockAgentStreamState.error = 'quota exceeded'
-    render(<ChatPanel />)
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'common:closeModal' }))
-    const offset = 8 * 60 * 60 * 1000
-    const nextReset = Math.floor((Date.now() + offset) / 86400000) * 86400000 + 86400000 - offset
-    await act(async () => { testQueryClient.setQueryData(['subscription-quota', 'test-user'], {ai_conversations: {used: 3, limit: 3, reset_at: new Date(nextReset).toISOString()}}) })
-    await waitFor(() => expect(testQueryClient.getQueryData(['subscription-quota', 'test-user'])).toBeDefined())
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) })
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.getByTestId('chat-quota-card')).toBeVisible()
-  })
-
-  it('quota modal primary action navigates to billing with source', async () => {
-    const originalLocation = window.location
-    const assignMock = vi.fn()
-    Object.defineProperty(window, 'location', {
-      value: { ...originalLocation, assign: assignMock },
-      writable: true,
-      configurable: true,
-    })
-
-    try {
-      mockAgentStreamState.errorCode = 'ERR_QUOTA_AI_CONVERSATIONS_EXCEEDED'
-      mockAgentStreamState.error = 'quota exceeded'
+  it.each(['ERR_QUOTA_AI_CONVERSATIONS_EXCEEDED', 'ERR_QUOTA_AI_DAILY_COST_EXCEEDED'])(
+    'keeps %s inline without a modal or a retry', async code => {
+      mockAgentStreamState.errorCode = code
+      mockAgentStreamState.error = '额度不足'
       render(<ChatPanel />)
+      expect(await screen.findByRole('alert')).toHaveTextContent('今天的免费 AI 消息用完了')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.queryByText('common:retry')).not.toBeInTheDocument()
+    },
+  )
 
-      const dialog = await screen.findByRole('dialog')
-      fireEvent.click(await within(dialog).findByRole('button', { name: '升级专业版' }))
-      expect(assignMock).toHaveBeenCalledWith('/dashboard/billing?source=chat_quota_blocked')
-    } finally {
-      Object.defineProperty(window, 'location', {
-        value: originalLocation,
-        writable: true,
-        configurable: true,
-      })
-    }
-  })
-
-  it('quota modal secondary action navigates to pricing with source', async () => {
-    const originalLocation = window.location
-    const assignMock = vi.fn()
-    Object.defineProperty(window, 'location', {
-      value: { ...originalLocation, assign: assignMock },
-      writable: true,
-      configurable: true,
-    })
-
-    try {
-      mockAgentStreamState.errorCode = 'ERR_QUOTA_AI_CONVERSATIONS_EXCEEDED'
-      mockAgentStreamState.error = 'quota exceeded'
-      render(<ChatPanel />)
-
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: '查看套餐权益' })).toBeInTheDocument()
-      })
-
-      screen.getByRole('button', { name: '查看套餐权益' }).click()
-      expect(assignMock).toHaveBeenCalledWith('/pricing?source=chat_quota_blocked')
-    } finally {
-      Object.defineProperty(window, 'location', {
-        value: originalLocation,
-        writable: true,
-        configurable: true,
-      })
-    }
-  })
-
-  it('uses cached suggestions on open without refetching in the background', async () => {
-    localStorage.setItem(
-      'zenstory_suggestions_cache_project-1',
-      JSON.stringify({ suggestions: ['继续写第二章'], updatedAt: Date.now() }),
-    )
-
-    render(<ChatPanel />)
-
-    await waitFor(() => {
-      expect(vi.mocked(getRecentMessages)).toHaveBeenCalled()
-    })
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    })
-
-    expect(vi.mocked(fetchSuggestions)).not.toHaveBeenCalled()
-  })
-
-  it('keeps an intentional empty result ready, clears old chips and caches it', async () => {
-    vi.mocked(fetchSuggestions).mockResolvedValueOnce([])
-    withEarlierTurn()
-    render(<ChatPanel />)
-    await waitFor(() => expect(lastMessageInputProps().suggestionDisplayState).toBe('ready'))
-    expect(lastMessageInputProps().aiSuggestions).toEqual([])
-    expect(JSON.parse(localStorage.getItem('zenstory_suggestions_cache_project-1')!).suggestions).toEqual([])
-  })
-
-  it('replaces timeout fallback with a late valid empty result', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      let finish!: (suggestions: string[]) => void
-      vi.mocked(fetchSuggestions).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalled())
-      await act(async () => { vi.advanceTimersByTime(1600) })
-      expect(lastMessageInputProps().suggestionDisplayState).toBe('fallback')
-      await act(async () => { finish([]) })
-      expect(lastMessageInputProps().suggestionDisplayState).toBe('ready')
-      expect(lastMessageInputProps().aiSuggestions).toEqual([])
-    } finally { vi.useRealTimers() }
-  })
-
-  it('reuses a cached empty successful result without refetching', async () => {
-    localStorage.setItem('zenstory_suggestions_cache_project-1',
-      JSON.stringify({ suggestions: [], updatedAt: Date.now() }))
-    render(<ChatPanel />)
-    await waitFor(() => expect(lastMessageInputProps().suggestionDisplayState).toBe('ready'))
-    expect(lastMessageInputProps().aiSuggestions).toEqual([])
-    expect(vi.mocked(fetchSuggestions)).not.toHaveBeenCalled()
-  })
-
-  const REPLY_WITH_OPTIONS = '写好了第一章开头。\n\n想换个方向的话，可以回我一句：\n- 「主角改成女性」\n- 「开头先写一场宫宴」'
-
-  it('leads the chips with the options a finished reply ends with, then fills the rest with a step forward', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1))
-      await waitFor(() => expect(capturedUseAgentStream.options).not.toBeNull())
-      let fill!: (suggestions: string[]) => void
-      vi.mocked(fetchSuggestions).mockReturnValueOnce(new Promise(resolve => { fill = resolve }))
-      mockStreamSnapshot.items = [{ type: 'content', id: 'reply', content: REPLY_WITH_OPTIONS, timestamp: new Date() }]
-
-      await act(async () => {
-        await roundOptions().onComplete([{ type: 'content', id: 'reply', content: REPLY_WITH_OPTIONS }])
-      })
-      await act(async () => { vi.advanceTimersByTime(1600) })
-
-      // The reply's own options are tappable at once …
-      await waitFor(() => expect(lastMessageInputProps().aiSuggestions).toEqual(['主角改成女性', '开头先写一场宫宴']))
-      // … and the model fills the last slot, skipping what the reply already offered.
-      await act(async () => { fill(['主角改成女性', '按设定写第二章正文', '先列前三章大纲']) })
-      await waitFor(() => expect(lastMessageInputProps().aiSuggestions).toEqual(['主角改成女性', '开头先写一场宫宴', '按设定写第二章正文']))
-      expect(JSON.parse(localStorage.getItem('zenstory_suggestions_cache_project-1')!).suggestions).toHaveLength(3)
-    } finally { vi.useRealTimers() }
-  })
-
-  it('opens a chat whose last reply offered options with those options leading the chips', async () => {
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([{
-      id: 'msg-options', session_id: 'session-1', role: 'assistant', content: REPLY_WITH_OPTIONS,
-      tool_calls: null, created_at: '2026-10-05T10:00:00Z', metadata: null,
-    }] as never)
-    vi.mocked(fetchSuggestions).mockResolvedValueOnce(['按设定写第二章正文'])
-    render(<ChatPanel />)
-
-    await waitFor(() => expect(lastMessageInputProps().aiSuggestions).toEqual(['主角改成女性', '开头先写一场宫宴', '按设定写第二章正文']))
-  })
-
-  it('keeps the offered options when the request for the rest fails', async () => {
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([{
-      id: 'msg-options', session_id: 'session-1', role: 'assistant', content: REPLY_WITH_OPTIONS,
-      tool_calls: null, created_at: '2026-10-05T10:00:00Z', metadata: null,
-    }] as never)
-    vi.mocked(fetchSuggestions).mockResolvedValueOnce(null)
-    render(<ChatPanel />)
-
-    await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1))
-    expect(lastMessageInputProps().aiSuggestions).toEqual(['主角改成女性', '开头先写一场宫宴'])
-    expect(lastMessageInputProps().suggestionDisplayState).toBe('ready')
-  })
-
-  it('shows no follow-up chips after a round that ended in an error, even if its reply offered options', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1))
-      await waitFor(() => expect(capturedUseAgentStream.options).not.toBeNull())
-      localStorage.setItem(
-        'zenstory_suggestions_cache_project-1',
-        JSON.stringify({ suggestions: ['按大纲续写第三章正文'], updatedAt: Date.now() }),
-      )
-      mockStreamSnapshot.items = [{ type: 'content', id: 'reply', content: REPLY_WITH_OPTIONS, timestamp: new Date() }]
-      const options = capturedUseAgentStream.options as unknown as RoundOptions & {
-        onError: (message: string, code?: string, retryable?: boolean) => void
-        onFileContent: (fileId: string, chunk: string) => void
-      }
-
-      await act(async () => {
-        options.onFileContent('ch-2', '已经保存的正文')
-        options.onError('这一轮写得太久，先停下了。', 'ERR_AGENT_RUN_TIMEOUT', false)
-        await options.onComplete([{ type: 'content', id: 'reply', content: REPLY_WITH_OPTIONS }], { partial: true })
-      })
-      await act(async () => { vi.advanceTimersByTime(20000) })
-
-      // The error note is the next step: no reply options, no /suggest, no chips cached from an earlier round.
-      expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1)
-      expect(lastMessageInputProps().aiSuggestions).toEqual([])
-      expect(lastMessageInputProps().suggestionDisplayState).toBe('ready')
-      expect(localStorage.getItem('zenstory_suggestions_cache_project-1')).toBeNull()
-    } finally { vi.useRealTimers() }
-  })
-
-  it('opens a chat whose last round ended in an error without follow-up chips', async () => {
-    localStorage.setItem(
-      'zenstory_suggestions_cache_project-1',
-      JSON.stringify({ suggestions: ['按大纲续写第三章正文'], updatedAt: Date.now() }),
-    )
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([{
-      id: 'msg-interrupted', session_id: 'session-1', role: 'assistant', content: REPLY_WITH_OPTIONS,
-      tool_calls: null, created_at: '2026-10-05T10:00:00Z',
-      metadata: JSON.stringify({
-        stop_reason: 'run_deadline_exceeded',
-        stop_outcome: { reason: 'error', charged: true, saved_output: true, written_files: [{ id: 'ch-2', title: '第2章', words: 2908 }] },
-      }),
-    }] as never)
-    render(<ChatPanel />)
-
-    await waitFor(() => expect(lastMessageInputProps().suggestionDisplayState).toBe('ready'))
-    expect(vi.mocked(fetchSuggestions)).not.toHaveBeenCalled()
-    expect(lastMessageInputProps().aiSuggestions).toEqual([])
-    expect(localStorage.getItem('zenstory_suggestions_cache_project-1')).toBeNull()
-  })
-
-  it.each<[string, { unfinishedFiles?: string[]; rolledBackFiles?: string[] }, Record<string, unknown>]>([
-    ['empty_file_correction', { unfinishedFiles: ['第一章'] }, { unfinishedFiles: [{ id: 'kept', title: '第一章' }] }],
-    // Tool-turn cap hit while a created file still had no text: the same card names the file it removed.
-    ['tool_call', { rolledBackFiles: ['第一章'] }, { rolledBackFiles: [{ id: 'gone', title: '第一章' }] }],
-  ])('shows no follow-up chips after a %s stop with an unwritten file, live and after reload', async (layer, liveFiles, savedFiles) => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      withEarlierTurn()
-      const { unmount } = render(<ChatPanel />)
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1))
-      await waitFor(() => expect(capturedUseAgentStream.options).not.toBeNull())
-      localStorage.setItem(
-        'zenstory_suggestions_cache_project-1',
-        JSON.stringify({ suggestions: ['按大纲写第二章'], updatedAt: Date.now() }),
-      )
-      mockStreamSnapshot.items = [{ type: 'content', id: 'reply', content: REPLY_WITH_OPTIONS, timestamp: new Date() }]
-      const options = capturedUseAgentStream.options as unknown as RoundOptions & {
-        onIterationExhausted: (layer: string, used: number, max: number, reason: string, lastAgent?: string, limit?: string,
-          files?: { unfinishedFiles?: string[]; rolledBackFiles?: string[] }) => void
-      }
-
-      await act(async () => {
-        options.onIterationExhausted(layer, 2, 2, 'internal', 'writer', undefined, liveFiles)
-        // The stream still ends with done: the round stopped unfinished, it did not fail.
-        await options.onComplete([{ type: 'content', id: 'reply', content: REPLY_WITH_OPTIONS }])
-      })
-      await act(async () => { vi.advanceTimersByTime(20000) })
-
-      expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1)
-      expect(lastMessageInputProps().aiSuggestions).toEqual([])
-      expect(localStorage.getItem('zenstory_suggestions_cache_project-1')).toBeNull()
-      unmount()
-    } finally { vi.useRealTimers() }
-
-    localStorage.setItem(
-      'zenstory_suggestions_cache_project-1',
-      JSON.stringify({ suggestions: ['按大纲写第二章'], updatedAt: Date.now() }),
-    )
-    vi.mocked(fetchSuggestions).mockClear()
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([{
-      id: 'msg-unfinished', session_id: 'session-1', role: 'assistant', content: REPLY_WITH_OPTIONS,
-      tool_calls: null, created_at: '2026-10-05T10:00:00Z',
-      metadata: JSON.stringify({
-        status_cards: [{ type: 'iteration_exhausted', layer, ...savedFiles }],
-      }),
-    }] as never)
-    render(<ChatPanel />)
-
-    // Wait for the reloaded history itself, not only the suggestion state: under load the chips can
-    // report ready a render before the saved message reaches the list.
-    await waitFor(() => {
-      const lastList = mockMessageList.mock.calls.at(-1)?.[0] as { messages?: Array<{ statusCards?: Array<Record<string, unknown>> }> }
-      expect(lastList.messages?.[0]?.statusCards?.[0]).toMatchObject({ layer, ...liveFiles })
-    })
-    await waitFor(() => expect(lastMessageInputProps().suggestionDisplayState).toBe('ready'))
-    expect(vi.mocked(fetchSuggestions)).not.toHaveBeenCalled()
-    expect(lastMessageInputProps().aiSuggestions).toEqual([])
-    expect(localStorage.getItem('zenstory_suggestions_cache_project-1')).toBeNull()
-  })
-
-  it('still leads with the offered options after a saved tool-turn stop that names no files', async () => {
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([{
-      id: 'msg-limit', session_id: 'session-1', role: 'assistant', content: REPLY_WITH_OPTIONS,
-      tool_calls: null, created_at: '2026-10-05T10:00:00Z',
-      metadata: JSON.stringify({ status_cards: [{ type: 'iteration_exhausted', layer: 'tool_call', maxIterations: 60 }] }),
-    }] as never)
-    vi.mocked(fetchSuggestions).mockResolvedValueOnce(['按设定写第二章正文'])
-    render(<ChatPanel />)
-
-    await waitFor(() => expect(lastMessageInputProps().aiSuggestions).toEqual(['主角改成女性', '开头先写一场宫宴', '按设定写第二章正文']))
-  })
-
-  it('shows no follow-up chips for an incomplete receipt even when there is no legacy card', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1))
-      await waitFor(() => expect(capturedUseAgentStream.options).not.toBeNull())
-      localStorage.setItem('zenstory_suggestions_cache_project-1', JSON.stringify({ suggestions: ['旧建议'], updatedAt: Date.now() }))
-
-      await act(async () => {
-        await roundOptions().onComplete([], { deliveryOutcome: {
-          reason: 'incomplete', charged: true, savedOutput: true, removedFiles: [], writtenFiles: [],
-        } })
-        vi.advanceTimersByTime(20_000)
-      })
-
-      expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1)
-      expect(lastMessageInputProps().aiSuggestions).toEqual([])
-      expect(localStorage.getItem('zenstory_suggestions_cache_project-1')).toBeNull()
-    } finally { vi.useRealTimers() }
-  })
-
-  it('does not restore cached suggestions for incomplete receipt-only history', async () => {
-    localStorage.setItem('zenstory_suggestions_cache_project-1', JSON.stringify({ suggestions: ['旧建议'], updatedAt: Date.now() }))
-    vi.mocked(fetchSuggestions).mockClear()
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([{
-      id: 'msg-incomplete', session_id: 'session-1', role: 'assistant', content: '', tool_calls: null,
-      created_at: '2026-10-05T10:00:00Z', metadata: JSON.stringify({
-        stop_outcome: { reason: 'incomplete', charged: true, saved_output: true, written_files: [] },
-      }),
-    }] as never)
-
-    render(<ChatPanel />)
-    await waitFor(() => {
-      const props = mockMessageList.mock.calls.at(-1)?.[0] as { messages?: Array<{ stopOutcome?: { reason?: string } }> }
-      expect(props.messages?.[0]?.stopOutcome?.reason).toBe('incomplete')
-    })
-    expect(vi.mocked(fetchSuggestions)).not.toHaveBeenCalled()
-    expect(lastMessageInputProps().aiSuggestions).toEqual([])
-    expect(localStorage.getItem('zenstory_suggestions_cache_project-1')).toBeNull()
-  })
-
-  describe('a /suggest response that arrives after the round moved on', () => {
-    type LifecycleOptions = RoundOptions & {
-      onStart: () => void
-      onError: (message: string, code?: string, retryable?: boolean) => void
-      onFileContent: (fileId: string, chunk: string) => void
-    }
-    const CACHE_KEY = 'zenstory_suggestions_cache_project-1'
-    const deferred = () => {
-      let resolve!: (suggestions: string[] | null) => void
-      const promise = new Promise<string[] | null>((r) => { resolve = r })
-      return { promise, resolve }
-    }
-    const failRound = async (options: LifecycleOptions) => {
-      await act(async () => {
-        options.onStart()
-        options.onFileContent('ch-2', '已经保存的正文')
-        options.onError('这一轮写得太久，先停下了。', 'ERR_AGENT_RUN_TIMEOUT', false)
-        await options.onComplete([{ type: 'content', id: 'reply', content: '写到一半' }], { partial: true })
-      })
-    }
-
-    it('from opening the chat writes neither chips nor cache after an error round', async () => {
-      const slow = deferred()
-      vi.mocked(fetchSuggestions).mockReturnValueOnce(slow.promise)
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1))
-      await waitFor(() => expect(capturedUseAgentStream.options).not.toBeNull())
-
-      await failRound(capturedUseAgentStream.options as unknown as LifecycleOptions)
-      await act(async () => { slow.resolve(['按大纲续写第三章正文']) })
-
-      expect(lastMessageInputProps().aiSuggestions).toEqual([])
-      expect(localStorage.getItem(CACHE_KEY)).toBeNull()
-    })
-
-    it('led by the last reply\'s options writes nothing after an error round', async () => {
-      const slow = deferred()
-      vi.mocked(fetchSuggestions).mockReturnValueOnce(slow.promise)
+  it.each(['completed', 'incomplete', 'error', 'client_disconnected', 'user_stopped'])(
+    'shows saved %s receipts without background suggestions or automatic continuation', async reason => {
+      const cache = 'zenstory_suggestions_cache_project-1'
+      localStorage.setItem(cache, JSON.stringify({ suggestions: ['自动写新一章'], updatedAt: Date.now() }))
       vi.mocked(getRecentMessages).mockResolvedValueOnce([{
-        id: 'msg-options', session_id: 'session-1', role: 'assistant', content: REPLY_WITH_OPTIONS,
-        tool_calls: null, created_at: '2026-10-05T10:00:00Z', metadata: null,
+        id: 'old', session_id: 'session-1', role: 'assistant', content: '要继续吗？',
+        tool_calls: null, created_at: '2026-10-05T10:00:00Z',
+        metadata: JSON.stringify({ stop_outcome: { reason, charged: true, saved_output: true,
+          written_files: [{ id: 'ch-1', title: '第一章', words: 100 }] } }),
       }] as never)
       render(<ChatPanel />)
-      await waitFor(() => expect(lastMessageInputProps().aiSuggestions).toEqual(['主角改成女性', '开头先写一场宫宴']))
-      await waitFor(() => expect(capturedUseAgentStream.options).not.toBeNull())
+      await waitFor(() => expect(lastMessageListProps().messages?.at(-1)).toMatchObject({
+        stopOutcome: { reason, writtenFiles: [expect.objectContaining({ id: 'ch-1' })] },
+      }))
+      expect(lastMessageInputProps().hideSuggestions).toBe(true)
+      expect(fetchSuggestions).not.toHaveBeenCalled()
+      expect(mockStartStream).not.toHaveBeenCalled()
+    },
+  )
 
-      await failRound(capturedUseAgentStream.options as unknown as LifecycleOptions)
-      await act(async () => { slow.resolve(['按设定写第二章正文']) })
-
-      expect(lastMessageInputProps().aiSuggestions).toEqual([])
-      expect(localStorage.getItem(CACHE_KEY)).toBeNull()
-    })
-
-    it('after a finished round writes nothing once the next round has failed', async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true })
-      try {
-        withEarlierTurn()
-        render(<ChatPanel />)
-        await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1))
-        await waitFor(() => expect(capturedUseAgentStream.options).not.toBeNull())
-        const options = capturedUseAgentStream.options as unknown as LifecycleOptions
-        const slow = deferred()
-        vi.mocked(fetchSuggestions).mockReturnValueOnce(slow.promise)
-        await act(async () => {
-          await options.onComplete([{ type: 'content', id: 'turn-1', content: '第一章写好了' }])
-        })
-        await act(async () => { vi.advanceTimersByTime(1600) })
-        await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(2))
-
-        await failRound(options)
-        await act(async () => { slow.resolve(['按大纲写第二章']) })
-
-        expect(lastMessageInputProps().aiSuggestions).toEqual([])
-        expect(localStorage.getItem(CACHE_KEY)).toBeNull()
-      } finally { vi.useRealTimers() }
-    })
-
-    it('from opening the chat is superseded by 换一批', async () => {
-      const opening = deferred()
-      const manual = deferred()
-      vi.mocked(fetchSuggestions).mockReturnValueOnce(opening.promise).mockReturnValueOnce(manual.promise)
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1))
-      const refresh = () => (lastMessageInputProps() as unknown as { onRefreshSuggestions: () => Promise<void> }).onRefreshSuggestions()
-
-      await act(async () => { void refresh() })
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(2))
-      await act(async () => { manual.resolve(['新的一批']) })
-      await act(async () => { opening.resolve(['旧的一批']) })
-
-      expect(lastMessageInputProps().aiSuggestions).toEqual(['新的一批'])
-      expect(JSON.parse(localStorage.getItem(CACHE_KEY)!).suggestions).toEqual(['新的一批'])
-    })
-
-    it('from 换一批 writes nothing after an error round', async () => {
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1))
-      await waitFor(() => expect(capturedUseAgentStream.options).not.toBeNull())
-      const manual = deferred()
-      vi.mocked(fetchSuggestions).mockReturnValueOnce(manual.promise)
-      const refresh = () => (lastMessageInputProps() as unknown as { onRefreshSuggestions: () => Promise<void> }).onRefreshSuggestions()
-
-      await act(async () => { void refresh() })
-      await waitFor(() => expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(2))
-      await failRound(capturedUseAgentStream.options as unknown as LifecycleOptions)
-      await act(async () => { manual.resolve(['按大纲写第二章']) })
-
-      expect(lastMessageInputProps().aiSuggestions).toEqual([])
-      expect(localStorage.getItem(CACHE_KEY)).toBeNull()
-    })
-  })
-
-  it('uses local fallback only when the suggestion request fails', async () => {
-    vi.mocked(fetchSuggestions).mockResolvedValueOnce(null)
+  it.each([false, true])('does not suggest or submit another request after the live reply (partial=%s)', async partial => {
     withEarlierTurn()
     render(<ChatPanel />)
-    await waitFor(() => expect(lastMessageInputProps().suggestionDisplayState).toBe('fallback'))
-    expect(localStorage.getItem('zenstory_suggestions_cache_project-1')).toBeNull()
-  })
-
-  it('does not poll suggestions while the user is idle', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      vi.mocked(getRecentMessages).mockResolvedValueOnce([
-        {
-          id: 'msg-idle-1',
-          session_id: 'session-1',
-          role: 'assistant',
-          content: '上一轮的回复',
-          tool_calls: null,
-          created_at: '2026-10-05T10:00:00Z',
-          metadata: null,
-        },
-      ] as never)
-
-      render(<ChatPanel />)
-
-      await waitFor(() => {
-        expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1)
-      })
-
-      await act(async () => {
-        vi.advanceTimersByTime(30000)
-      })
-
-      expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('requests suggestions once after a completed turn', async () => {
-    localStorage.setItem(
-      'zenstory_suggestions_cache_project-1',
-      JSON.stringify({ suggestions: ['继续写第二章'], updatedAt: Date.now() }),
-    )
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      withEarlierTurn()
-      render(<ChatPanel />)
-      await waitFor(() => expect(capturedUseAgentStream.options).not.toBeNull())
-
-      const options = capturedUseAgentStream.options as {
-        onComplete: (segments: unknown[]) => Promise<void>
-      }
-      await act(async () => {
-        await options.onComplete([{ type: 'content', id: 'turn-1', content: '第一章写好了' }])
-      })
-      await act(async () => {
-        vi.advanceTimersByTime(20000)
-      })
-
-      expect(vi.mocked(fetchSuggestions)).toHaveBeenCalledTimes(1)
-      expect(lastMessageInputProps().aiSuggestions).toEqual([])
-      expect(lastMessageInputProps().suggestionDisplayState).toBe('ready')
-    } finally {
-      vi.useRealTimers()
-    }
+    await screen.findByTestId('mock-message-list')
+    await act(async () => { await lastMessageInputProps().onSend('读一下大纲', []) })
+    await act(async () => {
+      await streamOptions().onComplete([{ type: 'content', id: 'answer', content: '要写下一章吗？' }], { partial })
+    })
+    expect(lastMessageInputProps().hideSuggestions).toBe(true)
+    expect(fetchSuggestions).not.toHaveBeenCalled()
+    expect(mockStartStream).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -2681,57 +1837,17 @@ describe('ChatPanel new-author flow', () => {
     mockDraft.saveDraft.mockReturnValue(true)
   })
 
-  it('sends the dashboard idea exactly as written and tags the request as the dashboard entry', async () => {
-    const idea = '一个外卖小哥每次送单都能看见客户头顶的倒计时'
-    localStorage.setItem('zenstory_inspiration_project-1', JSON.stringify({
-      content: idea,
-      projectType: 'short',
-      timestamp: Date.now(),
-    }))
-
+  it.each([1, 20000, 20001])('does not auto-submit a stored dashboard idea of length %i', async length => {
+    const key = 'zenstory_inspiration_project-1'
+    const stored = JSON.stringify({ content: '文'.repeat(length), timestamp: Date.now() })
+    localStorage.setItem(key, stored)
+    mockDraft.draft = '当前对话的草稿'
     render(<ChatPanel />)
-
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1), { timeout: 3000 })
-    const request = mockStartStream.mock.calls[0][0] as { message: string; metadata: Record<string, unknown> }
-    expect(request.message).toBe(idea)
-    expect(request.metadata.entry).toBe('dashboard_idea')
-    expect(localStorage.getItem('zenstory_inspiration_project-1')).toBeNull()
-
-    await waitFor(() => {
-      expect(lastMessageListProps().messages?.map((m) => [m.role, m.content])).toEqual([['user', idea]])
-    })
-  })
-
-
-  it('recovers an oversized stored idea into the draft without replacing existing typed text or sending', async () => {
-    const idea = '文'.repeat(20001)
-    mockDraft.draft = '尚未发送的补充要求'
-    localStorage.setItem('zenstory_inspiration_project-1', JSON.stringify({ content: idea, timestamp: Date.now() }))
-    render(<ChatPanel />)
-    await waitFor(() => expect(mockDraft.saveDraft).toHaveBeenCalledWith(`尚未发送的补充要求\n\n${idea}`))
-    await act(() => new Promise((resolve) => setTimeout(resolve, 650)))
+    await waitFor(() => expect(getRecentMessages).toHaveBeenCalled())
     expect(mockStartStream).not.toHaveBeenCalled()
     expect(mockDraft.clearDraft).not.toHaveBeenCalled()
-  })
-
-
-  it('keeps the source idea when draft persistence fails, including an expired legacy entry', async () => {
-    const idea = '文'.repeat(20001)
-    const stored = JSON.stringify({ content: idea, timestamp: Date.now() - 6 * 60 * 1000 })
-    mockDraft.saveDraft.mockReturnValue(false)
-    localStorage.setItem('zenstory_inspiration_project-1', stored)
-    render(<ChatPanel />)
-    await waitFor(() => expect(mockDraft.saveDraft).toHaveBeenCalledWith(idea))
-    expect(localStorage.getItem('zenstory_inspiration_project-1')).toBe(stored)
-    expect(mockStartStream).not.toHaveBeenCalled()
-  })
-
-  it('automatically sends a stored idea at the 20000 character boundary', async () => {
-    const idea = '文'.repeat(20000)
-    localStorage.setItem('zenstory_inspiration_project-1', JSON.stringify({ content: idea, timestamp: Date.now() }))
-    render(<ChatPanel />)
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1), { timeout: 3000 })
-    expect(mockStartStream.mock.calls[0][0].message).toBe(idea)
+    expect(localStorage.getItem(key)).toBe(stored)
+    expect(lastMessageInputProps().externalDraft).toBe(mockDraft.draft)
   })
 
   it('does not tag ordinary sends from the input box', async () => {
@@ -2842,64 +1958,15 @@ describe('ChatPanel new-author flow', () => {
     }
   })
 
-  it('explains a used-up day above the input and opens the wall on send instead of a silent grey button', async () => {
-    mockQuota.value = { ai_conversations: { used: 10, limit: 10, reset_at: '2026-10-09T16:00:00Z' } }
+  it('leaves composing available but keeps blocked requests in drafts', async () => {
+    mockQuota.value = { ai_conversations: { used: 3, limit: 3, reset_at: null } }
     render(<ChatPanel />)
-
-    const card = await screen.findByTestId('chat-quota-card')
-    await waitFor(() => expect(card).toHaveTextContent('今天的 10 条免费 AI 消息用完了'))
-    expect(card).toHaveTextContent('北京时间 10月10日 00:00 恢复')
-    expect(card).toHaveTextContent('开通 Pro')
-    // Only the daily message count is ever named.
-    expect(card.textContent).not.toMatch(/¥|成本|费用/)
-
-    // Drafting stays open; send / Enter stay live and explain instead of doing nothing.
     await waitFor(() => expect(lastMessageInputProps().onBlockedSend).toBeTypeOf('function'))
-    expect(lastMessageInputProps().sendDisabled).toBe(false)
     expect(screen.getByTestId('mock-input-textarea')).not.toBeDisabled()
-    expect(lastMessageInputProps().placeholder).toBe('可先记下灵感，留在这里稍后发送…')
-
-    act(() => lastMessageInputProps().onBlockedSend?.())
-    expect(await screen.findByText('北京时间明天 00:00 恢复。想接着写，可以开通 Pro，AI 消息不限条数。')).toBeInTheDocument()
+    await act(async () => { await lastMessageInputProps().onSend('保留这条要求', []) })
+    expect(mockDraft.saveDraft).toHaveBeenCalledWith('保留这条要求')
     expect(mockStartStream).not.toHaveBeenCalled()
-  })
-
-  it('waits for the 10th message to finish before showing the used-up card', async () => {
-    mockQuota.value = { ai_conversations: { used: 10, limit: 10, reset_at: null } }
-    mockAgentStreamState.isStreaming = true
-    render(<ChatPanel />)
-    await waitFor(() => expect(testQueryClient.getQueryData(['subscription-quota', 'test-user'])).toBeDefined())
-    await act(async () => {})
-    expect(screen.queryByTestId('chat-quota-card')).not.toBeInTheDocument()
-    expect(lastMessageInputProps().placeholder).toBe('正在写作中，可先记下新想法…')
-
-    // The round ends (done): the panel re-renders idle.
-    mockAgentStreamState.isStreaming = false
-    await act(async () => {
-      await (capturedUseAgentStream.options as {
-        onComplete: (segments: unknown[], meta?: Record<string, unknown>) => Promise<void>
-      }).onComplete([], { assistantMessageId: 'assistant-10' })
-    })
-    expect(await screen.findByTestId('chat-quota-card')).toBeInTheDocument()
-  })
-
-  it('keeps a programmatic send (dashboard idea, resend) as the draft while the day is used up', async () => {
-    mockQuota.value = { ai_conversations: { used: 10, limit: 10, reset_at: null } }
-    vi.mocked(getRecentMessages).mockResolvedValueOnce([{
-      id: 'assistant-1', session_id: 'session-1', role: 'assistant', content: '大纲写好了',
-      created_at: '2026-10-09T10:00:00Z',
-    }] as never)
-    render(<ChatPanel />)
-    await screen.findByTestId('chat-quota-card')
-    await waitFor(() => expect(screen.getByTestId('mock-message-list')).toBeInTheDocument())
-
-    await act(async () => {
-      await lastMessageInputProps().onSend('写第二章', [])
-    })
-
-    expect(mockStartStream).not.toHaveBeenCalled()
-    expect(mockDraft.saveDraft).toHaveBeenCalledWith('写第二章')
-    expect(lastMessageListProps().messages?.some((m) => m.content === '写第二章')).toBe(false)
+    expect(mockDraft.clearDraft).not.toHaveBeenCalled()
   })
 
   it('puts a message the server refused for the daily limit back into the input', async () => {
@@ -3231,15 +2298,15 @@ describe('ChatPanel new-author flow', () => {
     expectQuotaInvalidated()
   })
 
-  it('keeps the header on one line in a narrow right panel with a compact quota pill', async () => {
+  it('keeps the header on one line in a narrow right panel without subscription badges', async () => {
     render(<div style={{ width: 300 }}><ChatPanel /></div>)
-    await waitFor(() => expect(screen.getByTestId('mock-quota-badge')).toBeInTheDocument())
+    await screen.findByTestId('chat-panel-header-title')
 
     const titleGroup = screen.getByTestId('chat-panel-header-title')
     expect(titleGroup).toHaveClass('min-w-0')
     expect(titleGroup.firstElementChild).toHaveClass('min-w-0', 'truncate', 'whitespace-nowrap')
     expect(screen.getByTestId('chat-panel-header-actions')).toHaveClass('shrink-0')
-    expect(screen.getByTestId('mock-quota-badge')).toHaveAttribute('data-compact', 'true')
+    expect(screen.queryByTestId('mock-quota-badge')).not.toBeInTheDocument()
   })
 
   it('asks for confirmation in an in-app dialog before undoing an AI edit', async () => {
@@ -3407,79 +2474,19 @@ describe('ChatPanel new-author flow', () => {
     expect(screen.getByTestId('mock-message-input')).toBeInTheDocument()
   })
 
-  it('sends the idea the author typed on the dashboard for the first work once, as its first message', async () => {
-    mockFirstWork.get.mockResolvedValue({ ...inactiveFirstWork, status: 'created', project_id: 'project-1', file_id: 'first-file', available: true, static_guidance: true })
-    localStorage.setItem('zenstory_inspiration_project-1', JSON.stringify({ content: '灯塔守夜人捡到一封寄给未来的信', timestamp: Date.now() }))
+  it.each(['created', 'ineligible'])('requires a manual send for a %s work even with saved inspiration', async status => {
+    mockFirstWork.get.mockResolvedValue({ ...inactiveFirstWork, status, project_id: 'project-1' })
+    localStorage.setItem('zenstory_inspiration_project-1', JSON.stringify({ content: '旧想法', timestamp: Date.now() }))
     render(<ChatPanel />)
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1), { timeout: 2000 })
-    const request = mockStartStream.mock.calls[0][0] as { message: string; metadata: Record<string, unknown> }
-    expect(request.message).toBe('灯塔守夜人捡到一封寄给未来的信')
-    expect(request.metadata.entry).toBe('dashboard_idea')
-    expect(localStorage.getItem('zenstory_inspiration_project-1')).toBeNull()
-    expect(fetchSuggestions).not.toHaveBeenCalled()
-    await new Promise(resolve => setTimeout(resolve, 650))
-    expect(mockStartStream).toHaveBeenCalledTimes(1)
-  })
-
-  it('never sends an expired idea in the first work', async () => {
-    mockFirstWork.get.mockResolvedValue({ ...inactiveFirstWork, status: 'created', project_id: 'project-1', file_id: 'first-file', available: true, static_guidance: true })
-    localStorage.setItem('zenstory_inspiration_project-1', JSON.stringify({ content: 'an idea from long ago', timestamp: Date.now() - 6 * 60 * 1000 }))
-    render(<ChatPanel />)
-    await waitFor(() => expect(lastMessageInputProps().disabled).toBe(false))
-    await new Promise(resolve => setTimeout(resolve, 650))
+    await screen.findByTestId('mock-message-input')
     expect(mockStartStream).not.toHaveBeenCalled()
-    expect(localStorage.getItem('zenstory_inspiration_project-1')).toBeNull()
-  })
-
-  it('keeps suggestions disabled if the original first manuscript was deleted', async () => {
-    mockFirstWork.get.mockResolvedValue({ ...inactiveFirstWork, status: 'created', project_id: 'project-1', file_id: 'deleted', available: false, static_guidance: true })
-    render(<ChatPanel />)
-    await waitFor(() => expect(getRecentMessages).toHaveBeenCalled())
-    await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(fetchSuggestions).not.toHaveBeenCalled()
-  })
-
-  it('fails closed on unknown first-work status without disabling manual chat drafting', async () => {
-    mockFirstWork.get.mockRejectedValue(new Error('status unavailable'))
-    render(<ChatPanel />)
-    await waitFor(() => expect(getRecentMessages).toHaveBeenCalled())
-    await waitFor(() => expect(lastMessageInputProps().disabled).toBe(false))
-    expect(fetchSuggestions).not.toHaveBeenCalled()
-    expect(mockStartStream).not.toHaveBeenCalled()
-  })
-
-  it('still sends a fresh dashboard idea when first-work status cannot be read', async () => {
-    mockFirstWork.get.mockRejectedValue(new Error('status unavailable'))
-    localStorage.setItem('zenstory_inspiration_project-1', JSON.stringify({ content: '灯塔守夜人捡到一封寄给未来的信', timestamp: Date.now() }))
-    render(<ChatPanel />)
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1), { timeout: 2000 })
-    const request = mockStartStream.mock.calls[0][0] as { message: string; metadata: Record<string, unknown> }
-    expect(request.message).toBe('灯塔守夜人捡到一封寄给未来的信')
-    expect(request.metadata.entry).toBe('dashboard_idea')
-    expect(localStorage.getItem('zenstory_inspiration_project-1')).toBeNull()
-  })
-
-  it('waits for accepted AI evidence before ending static guidance', async () => {
-    const state = { ...inactiveFirstWork, status: 'created', project_id: 'project-1', file_id: 'first-file', available: true, static_guidance: true }
-    mockFirstWork.get.mockResolvedValue(state)
-    render(<ChatPanel />)
-    await waitFor(() => expect(lastMessageInputProps().disabled).toBe(false))
-    await act(async () => { await lastMessageInputProps().onSend('My explicit request', []) })
+    await act(async () => { await lastMessageInputProps().onSend('新的要求', []) })
     expect(mockStartStream).toHaveBeenCalledTimes(1)
-    expect(fetchSuggestions).not.toHaveBeenCalled()
-    expect(testQueryClient.getQueryData(['workspace-first-work', 'test-user'])).toMatchObject({ static_guidance: true })
-    mockFirstWork.get.mockResolvedValue({ ...state, static_guidance: false, first_ai_requested_at: 'accepted' })
-    await act(async () => { (capturedUseAgentStream.options!.onSessionStarted as (id: string) => void)('accepted-session') })
-    await waitFor(() => expect(testQueryClient.getQueryData(['workspace-first-work', 'test-user'])).toMatchObject({ static_guidance: false }))
-    await new Promise(resolve => setTimeout(resolve, 650))
-    expect(mockStartStream).toHaveBeenCalledTimes(1)
+    expect(mockStartStream.mock.calls[0][0].message).toBe('新的要求')
   })
-
 })
 
-describe("ChatPanel starter cards in a work's first chat", () => {
-  type SentRequest = { message: string; metadata: Record<string, unknown> }
-  const sent = (index = 0) => mockStartStream.mock.calls[index][0] as SentRequest
+describe('ChatPanel workspace layout and history', () => {
 
   beforeEach(() => {
     mockFirstWork.get.mockReset().mockResolvedValue(inactiveFirstWork)
@@ -3505,254 +2512,17 @@ describe("ChatPanel starter cards in a work's first chat", () => {
     mockGetProgress.mockReset().mockResolvedValue([])
   })
 
-  const withProse = () => [{ project_id: 'project-1', written_units: 3, word_count: 9000, framework_ready: false }]
-
-  it('offers manuscript requests when the work already has prose, and sends one exactly as shown', async () => {
-    mockGetProgress.mockResolvedValue(withProse())
+  it.each([0, 3])('opens the composer directly for a work with %i chapters', async chapters => {
+    mockGetProgress.mockResolvedValue([{ project_id: 'project-1', written_units: chapters, word_count: chapters * 500 }])
+    mockDraft.draft = '草稿'
     render(<ChatPanel />)
-
-    const cards = await screen.findByTestId('starter-cards')
-    expect(cards).toHaveAttribute('data-variant', 'manuscript')
-    expect(screen.queryByTestId('starter-send')).not.toBeInTheDocument()
-    expect(fetchSuggestions).not.toHaveBeenCalled()
-    expect(mockStartStream).not.toHaveBeenCalled()
-
-    const review = screen.getByTestId('starter-manuscript-review')
-    fireEvent.click(review)
-
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1))
-    expect(sent().message).toBe(review.textContent)
-    expect(sent().metadata.entry).toBe('starter_manuscript')
-  })
-
-  it('waits for the progress before choosing the cards, so the example never flashes for a manuscript', async () => {
-    let resolveProgress: (value: unknown[]) => void = () => {}
-    mockGetProgress.mockImplementation(() => new Promise((resolve) => { resolveProgress = resolve }) as never)
-    render(<ChatPanel />)
-
-    expect(await screen.findByTestId('starter-pending')).toBeInTheDocument()
-    expect(screen.queryByTestId('starter-cards')).not.toBeInTheDocument()
-
-    await act(async () => { resolveProgress(withProse()) })
-    expect(await screen.findByTestId('starter-cards')).toHaveAttribute('data-variant', 'manuscript')
-  })
-
-  it('falls back to the example when the progress cannot be read', async () => {
-    mockGetProgress.mockRejectedValue(new Error('offline'))
-    render(<ChatPanel />)
-
-    expect(await screen.findByTestId('starter-cards')).toHaveAttribute('data-variant', 'example')
-  })
-
-  it('switches to the manuscript requests after the author imports chapters in the open chat', async () => {
-    render(<ChatPanel />)
-    expect(await screen.findByTestId('starter-cards')).toHaveAttribute('data-variant', 'example')
-    const callsBeforeImport = mockGetProgress.mock.calls.length
-
-    mockGetProgress.mockResolvedValue(withProse())
-    // The editor's import bumps the tree version. (The mocked project hook is not a context, so a
-    // quota update stands in for the re-render the real provider would cause.)
-    mockProjectState.fileTreeVersion = 1
-    act(() => {
-      testQueryClient.setQueryData(['subscription-quota', 'test-user'], { ai_conversations: { used: 1, limit: 3, reset_at: null } })
-    })
-
-    await waitFor(() => expect(screen.getByTestId('starter-cards')).toHaveAttribute('data-variant', 'manuscript'))
-    expect(mockGetProgress.mock.calls.length).toBe(callsBeforeImport + 1)
-    expect(mockStartStream).not.toHaveBeenCalled()
-  })
-
-  it('switches to the manuscript requests once the author saves prose typed under the example', async () => {
-    render(<ChatPanel />)
-    expect(await screen.findByTestId('starter-cards')).toHaveAttribute('data-variant', 'example')
-    const callsBeforeSave = mockGetProgress.mock.calls.length
-
-    mockGetProgress.mockResolvedValue(withProse())
-    await act(async () => { notifyEditorContentSaved('project-1') })
-
-    await waitFor(() => expect(screen.getByTestId('starter-cards')).toHaveAttribute('data-variant', 'manuscript'))
-    expect(mockGetProgress.mock.calls.length).toBe(callsBeforeSave + 1)
-
-    // The manuscript requests already show: further autosaves ask for nothing more.
-    await act(async () => { notifyEditorContentSaved('project-1') })
-    await act(async () => {})
-    expect(mockGetProgress.mock.calls.length).toBe(callsBeforeSave + 1)
-    expect(mockStartStream).not.toHaveBeenCalled()
-  })
-
-  it('shows the example after a short wait when the progress hangs, and still follows a late answer', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      let resolveProgress: (value: unknown[]) => void = () => {}
-      mockGetProgress.mockImplementation(() => new Promise((resolve) => { resolveProgress = resolve }) as never)
-      render(<ChatPanel />)
-      expect(await screen.findByTestId('starter-pending')).toBeInTheDocument()
-
-      await act(async () => { vi.advanceTimersByTime(1600) })
-      expect(screen.getByTestId('starter-cards')).toHaveAttribute('data-variant', 'example')
-      expect(screen.queryByTestId('starter-pending')).not.toBeInTheDocument()
-
-      await act(async () => { resolveProgress(withProse()) })
-      await waitFor(() => expect(screen.getByTestId('starter-cards')).toHaveAttribute('data-variant', 'manuscript'))
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('reports which cards were seen and which manuscript request was sent', async () => {
-    mockGetProgress.mockResolvedValue(withProse())
-    render(<ChatPanel />)
-    await screen.findByTestId('starter-cards')
-    await waitFor(() => expect(screen.getByTestId('starter-quota').textContent).toContain('今天还能免费发 1 条'))
-
-    expect(mockTrackEvent).toHaveBeenCalledWith('starter_viewed', expect.objectContaining({ project_id: 'project-1', variant: 'manuscript' }))
-    fireEvent.click(screen.getByTestId('starter-manuscript-review'))
-    expect(mockTrackEvent).toHaveBeenCalledWith('starter_sent', { project_id: 'project-1', variant: 'manuscript', kind: 'review' })
-  })
-
-  it("leaves the quota card to explain for a work with prose when today's messages are used up", async () => {
-    mockQuota.value = { ai_conversations: { used: 3, limit: 3, reset_at: null } }
-    mockGetProgress.mockResolvedValue(withProse())
-    render(<ChatPanel />)
-
-    await waitFor(() => expect(mockGetProgress).toHaveBeenCalled())
-    await act(async () => {})
+    await waitFor(() => expect(lastMessageInputProps().disabled).toBe(false))
     expect(screen.queryByTestId('starter-cards')).not.toBeInTheDocument()
     expect(screen.queryByTestId('starter-pending')).not.toBeInTheDocument()
-  })
-
-  it('shows the cards instead of requesting suggestions, and sends the example exactly as shown', async () => {
-    render(<ChatPanel />)
-
-    await screen.findByTestId('starter-cards')
+    expect(lastMessageInputProps().externalDraft).toBe('草稿')
+    expect(lastMessageInputProps().hideSuggestions).toBe(true)
+    expect(mockStartStream).not.toHaveBeenCalled()
     expect(fetchSuggestions).not.toHaveBeenCalled()
-    expect(mockStartStream).not.toHaveBeenCalled()
-    expect(lastMessageInputProps().aiSuggestions).toEqual([])
-    expect(lastMessageInputProps().suggestionDisplayState).toBe('ready')
-    await waitFor(() => expect(screen.getByTestId('starter-quota').textContent).toContain('今天还能免费发 1 条'))
-
-    const example = screen.getByTestId('starter-message-text').textContent
-    fireEvent.click(screen.getByTestId('starter-send'))
-
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1))
-    expect(sent().message).toBe(example)
-    expect(sent().metadata.entry).toBe('starter_example')
-  })
-
-  it('puts the example in the input for editing without sending', async () => {
-    render(<ChatPanel />)
-
-    fireEvent.click(await screen.findByTestId('starter-edit'))
-
-    expect(mockDraft.saveDraft).toHaveBeenCalledWith(screen.getByTestId('starter-message-text').textContent)
-    expect(mockLayout.focusChatInput).toHaveBeenCalledTimes(1)
-    expect(mockStartStream).not.toHaveBeenCalled()
-  })
-
-  it('lights up the starter cards briefly when the author is sent to the chat', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const layout = mockLayout as typeof mockLayout & { chatFocusRequest?: number }
-    layout.chatFocusRequest = 0
-    try {
-      render(<ChatPanel />)
-      await screen.findByTestId('starter-cards')
-      const card = () => screen.getByTestId('starter-message-text').parentElement!
-      expect(card()).not.toHaveAttribute('data-highlighted')
-
-      // The empty editor's 「让 AI 帮你写开头」 asks the chat for focus. (The mocked layout hook is not
-      // a context, so a quota update stands in for the re-render the real provider would cause.)
-      layout.chatFocusRequest = 1
-      act(() => {
-        testQueryClient.setQueryData(['subscription-quota', 'test-user'], { ai_conversations: { used: 0, limit: 3, reset_at: null } })
-      })
-      await waitFor(() => expect(card()).toHaveAttribute('data-highlighted', 'true'))
-
-      await act(async () => { vi.advanceTimersByTime(2000) })
-      expect(card()).not.toHaveAttribute('data-highlighted')
-    } finally {
-      delete layout.chatFocusRequest
-      vi.useRealTimers()
-    }
-  })
-
-  it('tags the first typed message of a first chat as the first message', async () => {
-    render(<ChatPanel />)
-    await screen.findByTestId('starter-cards')
-
-    await act(async () => { await lastMessageInputProps().onSend('想写个重生复仇的都市文', []) })
-
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1))
-    expect(sent().message).toBe('想写个重生复仇的都市文')
-    expect(sent().metadata.entry).toBe('first_message')
-  })
-
-  it('keeps suggestions and plain typed messages for a chat with earlier turns', async () => {
-    withEarlierTurn()
-    render(<ChatPanel />)
-
-    await waitFor(() => expect(fetchSuggestions).toHaveBeenCalledTimes(1))
-    expect(screen.queryByTestId('starter-cards')).not.toBeInTheDocument()
-    await act(async () => { await lastMessageInputProps().onSend('接着写第二章', []) })
-    await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1))
-    expect(sent().metadata.entry).toBeUndefined()
-  })
-
-  it("leaves the quota card to explain when today's messages are used up", async () => {
-    mockQuota.value = { ai_conversations: { used: 3, limit: 3, reset_at: null } }
-    render(<ChatPanel />)
-
-    await waitFor(() => expect(screen.getByTestId('message-list')).toBeInTheDocument())
-    await waitFor(() => expect(lastMessageInputProps().suggestionDisplayState).toBe('ready'))
-    expect(screen.queryByTestId('starter-cards')).not.toBeInTheDocument()
-    expect(fetchSuggestions).not.toHaveBeenCalled()
-  })
-
-  it('keeps what the author already typed when the example goes into the input', async () => {
-    mockDraft.draft = '主角是外卖员'
-    render(<ChatPanel />)
-
-    fireEvent.click(await screen.findByTestId('starter-edit'))
-
-    expect(mockDraft.saveDraft).toHaveBeenCalledWith(`主角是外卖员\n${screen.getByTestId('starter-message-text').textContent}`)
-    mockDraft.draft = ''
-  })
-
-  it('shows the cards when the only dashboard idea has expired (it will never be sent)', async () => {
-    localStorage.setItem('zenstory_inspiration_project-1', JSON.stringify({
-      content: '过期的想法', projectType: 'novel', timestamp: Date.now() - 10 * 60 * 1000,
-    }))
-    render(<ChatPanel />)
-
-    expect(await screen.findByTestId('starter-cards')).toBeInTheDocument()
-    expect(mockStartStream).not.toHaveBeenCalled()
-  })
-
-  it('disables 新对话 with an explanatory title on an already-empty idle chat and keeps starter cards intact', async () => {
-    render(<ChatPanel />)
-    await screen.findByTestId('starter-cards')
-
-    const newChatBtn = screen.getByRole('button', { name: 'chat:panel.newSession' })
-    expect(newChatBtn).toBeDisabled()
-    expect(newChatBtn).toHaveAttribute('title', 'chat:panel.alreadyNewSession')
-    fireEvent.click(newChatBtn)
-    expect(createNewSession).not.toHaveBeenCalled()
-    expect(screen.getByTestId('starter-cards')).toBeInTheDocument()
-  })
-
-  it('a chat with earlier turns starts a new session with 新对话 and keeps suggestions', async () => {
-    withEarlierTurn()
-    render(<ChatPanel />)
-    await screen.findByTestId('mock-message-list')
-    await waitFor(() => expect(fetchSuggestions).toHaveBeenCalledTimes(1))
-    localStorage.removeItem('zenstory_suggestions_cache_project-1')
-
-    const newChatBtn = screen.getByRole('button', { name: 'chat:panel.newSession' })
-    expect(newChatBtn).toBeEnabled()
-    fireEvent.click(newChatBtn)
-
-    await waitFor(() => expect(createNewSession).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(fetchSuggestions).toHaveBeenCalledTimes(2))
-    expect(screen.queryByTestId('starter-cards')).not.toBeInTheDocument()
   })
 
   it('renders Jump-to-Latest outside the scrollable message-list with 44px mobile touch height', async () => {

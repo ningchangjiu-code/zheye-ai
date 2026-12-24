@@ -485,6 +485,7 @@ export function useAgentStream(
     onCompleteCalledRef.current = true;
     onComplete?.(segmentsRef.current, {
       partial: true,
+      ...(runIdRef.current ? { interruptedRunId: runIdRef.current } : {}),
       sessionId: activeStreamSessionIdRef.current ?? undefined,
     });
   }, [onComplete, segmentsRef]);

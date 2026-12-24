@@ -21,6 +21,7 @@
     "operation": "Operation:",
     "resizeHandle": "Drag to adjust input area height (double-click to reset)",
     "streamErrorTitle": "Generation was interrupted",
+    "continueAvailable": "You can pick up where you left off. I’ll check what was saved first.",
     "accountRunsBusyTitle": "Can’t start a new task yet",
     "streamErrorQuotaPaused": "This round didn't finish; anything already saved is kept. Today's AI messages are used up, so pick it up again once they come back.",
     "quotaExceededTitle": "You've used today's free AI messages",

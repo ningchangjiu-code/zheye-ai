@@ -32,6 +32,7 @@ from config.datetime_utils import normalize_datetime_to_utc, utcnow
 from database import create_session
 from services.chat_session_service import latest_active_chat_session
 from utils.logger import get_logger, log_with_context
+from utils.request_context import get_agent_run_id
 
 from .constants import should_offload_session_work
 from .context import ContextAssembler, get_context_assembler
@@ -84,6 +85,7 @@ from .loop.compaction import (
     ToolArchiveResult,
     archive_old_tool_results,
     compact_history,
+    compaction_limit,
     should_compact,
     skipped_record,
 )
@@ -952,7 +954,8 @@ class AgentService:
                     )
                 cached_entry = None
                 latest_message_id: str | None = None
-                if not carried_compaction and expected_provider_key:
+                resume_from = (metadata or {}).get("resume_from")
+                if not resume_from and not carried_compaction and expected_provider_key:
                     latest_row = session.exec(
                         select(ChatMessage.id, ChatMessage.role, ChatMessage.created_at)
                         .where(
@@ -996,6 +999,7 @@ class AgentService:
                         user_id=user_id,
                         chat_session_id=chat_session_id,
                         carried_metadata=carried_compaction,
+                        resume_from=resume_from,
                         english=force_en,
                     )
                     if cached_entry is not None and history.last_message_id == latest_message_id:
@@ -1185,6 +1189,7 @@ class AgentService:
         # (Historically this was a standalone runtime UUID; persisted rows
         # require `session_id` to exist in `chat_session.id`.)
         requested_session_id = session_id
+        agent_run_id = get_agent_run_id()
         if user_id:
             if should_offload_session_work(session):
                 session_id = await asyncio.to_thread(
@@ -1299,6 +1304,8 @@ class AgentService:
             }
             if session_provider_route:
                 meta[LLM_PROVIDER_ROUTE_METADATA_KEY] = session_provider_route
+            if agent_run_id and (had_stream_error or request_failed or stream_cancelled):
+                meta["interrupted_run_id"] = agent_run_id
             return meta
 
         from services.chat_session_service import replay_references
@@ -1736,7 +1743,7 @@ class AgentService:
             # metadata.generation_mode 是旧客户端仍会发送的字段：照常接受，不再读取。
 
             # 重试上一条没得到回复的消息时，复用它而不是再多一条一样的用户消息。
-            if user_id and metadata and metadata.get(RETRY_UNANSWERED_METADATA_KEY) is True:
+            if user_id and metadata and metadata.get(RETRY_UNANSWERED_METADATA_KEY) is True and "resume_from" not in metadata:
                 try:
                     await asyncio.to_thread(_drop_unanswered_retry_message_sync)
                 except Exception as exc:
@@ -1842,6 +1849,16 @@ class AgentService:
                 loop_history, loop_turn, selected_skills, system_prompt = self._prepare_loop_turn(
                     session, **loop_kwargs
                 )
+            if "resume_from" in (metadata or {}) and not loop_history.resume_context:
+                # The session may have advanced since the error card was shown.
+                # Do not post a continuation into a different turn or save a phantom question.
+                history_saved = True
+                yield error_event(
+                    "The conversation changed. Check the latest reply before continuing." if force_en
+                    else "对话进度已更新，请查看最新回复后再继续。",
+                    code="ERR_VALIDATION_ERROR", retryable=False, refundable=True,
+                ).to_sse()
+                return
             expected_tools_sha = tools_schema_sha256(get_exposed_tools(
                 project_read_only=loop_turn.project_read_only,
                 allow_project_memory_write=loop_turn.allow_project_memory_write,
@@ -1875,6 +1892,8 @@ class AgentService:
                     f"\n\n{'Context' if force_en else '上下文'}:\n"
                     + first_message_hint(None, force_en)
                 )
+            if loop_history.resume_context:
+                base_user_content = f"{loop_history.resume_context}\n\n{base_user_content}"
             user_content = (
                 SessionLoader.attach_working_set_to_user_content(base_user_content, loop_turn.text)
                 if loop_turn.text
@@ -2035,7 +2054,7 @@ class AgentService:
                     )
                     # 冷库回放时，落库瘦身与去 <turn_context>/去推理会使真实冷回放体积显著低于热内存期
                     # 记录的 compaction_skipped.at_prompt_tokens；按跳过发生前固定历史锚点校准退避基线，
-                    # 防止陈旧高水位退避锁死 300k..750k 区间或在连续冷回放中形成移动球门。
+                    # 防止退避水位高于历史裁剪上限，或在连续冷回放中不断抬高。
                     if (
                         loop_history.last_prompt_tokens <= 0
                         and loop_history.compaction_skipped_at_tokens > 0
@@ -2043,7 +2062,7 @@ class AgentService:
                     ):
                         cold_skip_baseline = loop_history.compaction_skipped_cold_items_tokens + cold_fixed_tokens
                         if loop_history.compaction_skipped_at_tokens > cold_skip_baseline:
-                            if cold_skip_baseline <= agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS:
+                            if cold_skip_baseline <= compaction_limit():
                                 loop_history.compaction_skipped_at_tokens = 0
                                 loop_history.compaction_skipped_reason = None
                             else:
@@ -2054,7 +2073,7 @@ class AgentService:
                         # 两阶段轮间压缩（不在工具循环中途）：
                         # Stage 1（零 LLM 确定性 tool_archive）：优先归档早于最近 N 轮的大体积只读工具输出；
                         # 满足节省量与阈值准入时零延迟放行，不触发摘要模型调用也不发阻塞式「正在压缩对话…」卡片。
-                        # Stage 2（LLM 交接摘要）：Stage 1 未达准入时兜底，并把 Stage 1 已归档的更小历史送入摘要调用。
+                        # Stage 2（LLM 交接摘要）：Stage 1 未达准入时由原历史生成摘要，复用前缀缓存。
                         pre_archive: ToolArchiveResult | None = None
                         outcome: CompactionOutcome | None = None
                         effective_turn_tokens = compaction_extra_tokens
@@ -2088,7 +2107,7 @@ class AgentService:
                                     effective_turn_tokens = max(compaction_extra_tokens, restored_turn_tokens)
                                     if (
                                         pre_archive.projected_after_tokens + restored_turn_tokens
-                                        > agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS
+                                        > compaction_limit()
                                     ):
                                         pre_archive.admitted = False
                                         pre_archive.record = None
@@ -2631,7 +2650,10 @@ class AgentService:
                     ):
                         if loop_turn.chat_images:
                             wire_prefix_skip_reason = "image_attachment"
-                        elif metadata and (metadata.get("cross_project_files") or metadata.get("history_session_ids")):
+                        elif metadata and (
+                            metadata.get("cross_project_files") or metadata.get("history_session_ids")
+                            or metadata.get("resume_from")
+                        ):
                             wire_prefix_skip_reason = "turn_scoped_sources"
                         elif not assistant_message_id:
                             wire_prefix_skip_reason = "no_assistant_message"

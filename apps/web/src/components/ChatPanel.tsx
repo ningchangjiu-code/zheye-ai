@@ -132,6 +132,7 @@ import type { MessageListProps } from "./chat/messageTypes";
 function restoreReferences(references: Record<string, unknown> = {}) {
   const { selected_text, selected_skill_ids, ...metadata } = references;
   delete metadata.chat_upload_names;
+  delete metadata.resume_from;
   delete metadata.allow_project_memory_write;
   delete metadata.history_session_ids;
   delete metadata.history_query;
@@ -625,6 +626,10 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
         const aiMessage: Message = {
           id: `ai-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`,
           backendMessageId: assistantMessageId,
+          interrupted: completionMeta?.partial ? {
+            sessionId: completionMeta.sessionId ?? currentAgentSessionIdRef.current,
+            anchor: completionMeta.interruptedRunId ?? assistantMessageId,
+          } : undefined,
           role: "assistant",
           content: accumulatedContent,
           timestamp: assistantCreatedAt ? parseUTCDate(assistantCreatedAt) : new Date(),
@@ -1437,6 +1442,11 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
         toast.info("上一轮正在收尾");
         return false;
       }
+      if (quotaNotes.aiSendBlocked) {
+        if (!keepComposer) saveDraft(message);
+        quotaState.reportQuotaBlockedSend(false);
+        return false;
+      }
       if (!keepComposer) clearDraft();
       const sentFileIds = keepComposer ? [] : attachedFileIds;
       const sentLibraryMaterials = keepComposer ? [] : attachedLibraryMaterials;
@@ -1502,6 +1512,9 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
       attachedFileIds,
       attachedLibraryMaterials,
       clearDraft,
+      quotaNotes.aiSendBlocked,
+      quotaState,
+      saveDraft,
       creatingSessionRef,
       currentProjectId,
       isStreaming,
@@ -1528,6 +1541,25 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
     };
   }, [setIsChatStreaming, finishFileStreaming, setAiEditingFileId]);
 
+  const continueInterrupted = useCallback((session: string, anchor?: string) => {
+    if (session !== currentAgentSessionIdRef.current || quotaNotes.aiSendBlocked) return false;
+    const author = [...messagesRef.current].reverse().find(item => item.role === "user" && !item.steering);
+    const refs = restoreReferences(author?.references);
+    const { current_file_id, current_file_type, current_file_title, attached_file_ids,
+      attached_library_materials, text_quotes, chat_attachment_ids } = refs.metadata;
+    return startRound({
+      session_id: session,
+      message: t("chat:workflow.actionPrompt.continue"),
+      selected_text: refs.selected_text,
+      selected_skill_ids: refs.selected_skill_ids,
+      metadata: {
+        current_file_id, current_file_type, current_file_title, attached_file_ids,
+        attached_library_materials, text_quotes, chat_attachment_ids,
+        ...(anchor ? { resume_from: anchor } : {}),
+      },
+    }, { userBubble: true });
+  }, [quotaNotes.aiSendBlocked, startRound, t]);
+
   const conversationAction = useCallback<NonNullable<MessageListProps["onConversationAction"]>>(
     async (action, anchor, edited) => {
       const sourceId = currentAgentSessionIdRef.current;
@@ -1535,6 +1567,11 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
           creatingSessionRef.current !== null || sessionRecoveryBlockedRef.current) return false;
       const english = i18n?.language?.startsWith("en");
       if (action === "continue") {
+        const last = messagesRef.current.at(-1);
+        if (last?.backendMessageId !== anchor) return false;
+        if (last.interrupted || (last.stopOutcome && last.stopOutcome.reason !== "completed")) {
+          return continueInterrupted(sourceId, anchor);
+        }
         return handleSendMessage(english ? "Continue from where you left off." : "请从刚才停下的地方继续。", undefined,
           undefined, { keepComposer: true });
       }
@@ -1564,7 +1601,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
       }
     },
     [currentProjectId, i18n?.language, history.currentSessionTitle, creatingSessionRef, sessionRecoveryBlockedRef,
-      handleSendMessage, queryClient, book],
+      continueInterrupted, handleSendMessage, queryClient, book],
   );
 
   // Handle one-shot structured UI actions dispatched from the editor (e.g. 去AI味).
@@ -1871,8 +1908,13 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
     !quotaState.quotaRefund &&
     history.sessionRecoveryError !== currentProjectId;
 
+  const interruption = messages.at(-1)?.interrupted;
+  const interruptedSession = interruption?.sessionId;
+  const canContinue = interruptedSession && !quotaNotes.aiSendBlocked && (
+    retryable || errorCode === "ERR_AGENT_RUN_TIMEOUT" || errorCode === "ERR_AGENT_MODEL_CALL_LIMIT"
+  );
   const canRetryStreamError = Boolean(
-    retryable && !quotaNotes.aiSendBlocked && hasLastRetryForProject,
+    !interruption && retryable && !quotaNotes.aiSendBlocked && hasLastRetryForProject,
   );
 
   return (
@@ -1949,7 +1991,7 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
                       actionsBusy={isHistoryLoadBlocked || history.isLoadingHistory || quotaNotes.aiSendBlocked}
                       streamRenderItems={streamRenderItems}
                       onIterationAssistAction={handleIterationAssistAction}
-                      nextStepsBlocked={false}
+                      nextStepsBlocked={quotaNotes.aiSendBlocked}
                       onUndo={undo.handleUndo}
                       onRestoreDeletion={undo.handleRestoreDeletion}
                       onOpenFile={
@@ -1982,6 +2024,9 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
                     aiSendBlocked={quotaNotes.aiSendBlocked}
                     canRetry={canRetryStreamError}
                     isMobile={isMobile}
+                    onContinue={canContinue
+                      ? () => continueInterrupted(interruptedSession, interruption.anchor)
+                      : undefined}
                     onRetry={handleRetry}
                     onQuickDraftAction={handleIterationAssistAction}
                     onOpenUpgradeModal={() => {
@@ -2100,12 +2145,14 @@ const ChatPanelComponent: React.FC<ChatPanelProps> = ({ thread }) => {
               history.isCreatingSession ||
               history.sessionRecoveryError === currentProjectId
             }
-            onBlockedSend={undefined}
+            onBlockedSend={quotaNotes.aiSendBlocked ? () => quotaState.reportQuotaBlockedSend(false) : undefined}
             onCancel={isStreaming ? handleCancel : undefined}
             isStopping={isStopping}
             onSteer={handleSteer}
             canSteer={isStreaming && !isStopping && !!sessionId}
-            placeholder={isStreaming || isThinking || newChatPending ? t("chat:input.placeholderWhileProcessing") : undefined}
+            placeholder={isStreaming || isThinking || newChatPending
+              ? t("chat:input.placeholderWhileProcessing")
+              : quotaNotes.aiSendBlocked ? t("chat:input.placeholderQuotaExhausted") : undefined}
             hideSuggestions
             layout={!isMobile && scroll.inputPanelHeight !== null ? "fill" : "auto"}
             matchedSkills={matchedSkills}
