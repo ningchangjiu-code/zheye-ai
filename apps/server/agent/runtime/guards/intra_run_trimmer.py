@@ -87,6 +87,15 @@ class IntraRunToolOutputTrimmer:
     """Append-only context safety valve applied before each model call."""
 
     @classmethod
+    def fold_after_failed_handoff(
+        cls, items: list[Any], *, prefix_tokens: int, threshold: int, new_tokens: int,
+    ) -> list[Any]:
+        """Scale a recovery fold to the last measured input. Never include unseen tool results."""
+        chars = cls._input_chars(items)
+        available = max(1, int(threshold * 0.8) - new_tokens)
+        return cls(max_input_chars=max(1, int(chars * available / max(1, prefix_tokens)))).trim_items(items)
+
+    @classmethod
     def for_model(cls, tools: list[dict[str, Any]]) -> IntraRunToolOutputTrimmer:
         """Leave room for tool schemas, generation and tokenizer variance on smaller models."""
         from agent.core.llm_providers import context_limit

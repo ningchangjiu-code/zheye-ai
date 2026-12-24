@@ -63,7 +63,7 @@ agent/
 │   ├── engine.py           # run_loop_agent_streaming：一轮的运行循环（纠偏 / 续写 / 插话再跑）
 │   ├── history.py          # 按会话消息行重建只追加的历史（工具调用成对回放、压缩点、旧行折叠）
 │   ├── wire_prefix_cache.py # 活跃会话短 TTL Redis wire-prefix 缓存（跨轮逐字节前缀复用，fail-open）
-│   ├── compaction.py       # 轮与轮之间的交接摘要压缩
+│   ├── compaction.py       # 轮间归档与同一任务内的上下文交接
 │   ├── turn_context.py     # 每轮附在作者消息前的结构化上下文
 │   ├── ui_actions.py       # 经 Pydantic 校验的当轮结构化 UI 动作（如 ui_action="natural_polish"）
 │   ├── prompts.py          # 工作方式、输入布局、压缩提示

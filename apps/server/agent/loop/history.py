@@ -1080,6 +1080,7 @@ def _row_items(
     archive_matcher: Any | None = None,
     skill_rehydrator: _SkillRehydrator | None = None,
     english: bool = False,
+    summary_pinned: bool = False,
 ) -> list[dict[str, Any]]:
     content = str(getattr(row, "content", "") or "")
     if row.role == "user":
@@ -1098,6 +1099,9 @@ def _row_items(
     )
     stop_reason = metadata.get("stop_reason")
     status_cards = metadata.get("status_cards")
+    live_summary = metadata.get("live_summary")
+    if not summary_pinned and isinstance(live_summary, str) and live_summary.strip():
+        items.insert(0, summary_message(live_summary, english=english))
     if isinstance(status_cards, list):
         # 程序确认的未完成状态（轮数耗尽、写成文字没执行的工具调用……）不管这一轮有没有文字都进历史，
         # 模型「继续」时才分得清做完和没做完的；已有停止说明的同一原因不重复。
@@ -1374,6 +1378,9 @@ def _resume_context(row: Any, metadata: dict[str, Any], anchor: str, *, english:
         return ""
 
     checkpoint: dict[str, Any] = {"reply_tail": (row.content or "")[-800:]}
+    live_summary = metadata.get("live_summary")
+    if isinstance(live_summary, str) and live_summary.strip():
+        checkpoint["prior_findings"] = live_summary
     events = metadata.get("display_events")
     if isinstance(events, list):
         # Only the latest visible progress block. Never replay provider reasoning state.
@@ -1660,6 +1667,7 @@ def load_loop_history(
                 archive_matcher=_match_archive if scoped_archives else None,
                 skill_rehydrator=rehydrator,
                 english=english,
+                summary_pinned=bool(result.resume_context and row.id == result.last_message_id),
             )
         )
         if row.role == "user" and str(row.content or "").strip():

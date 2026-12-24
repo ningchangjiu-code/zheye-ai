@@ -1302,6 +1302,9 @@ class AgentService:
                 "compaction": loop_compaction_record,
                 "compaction_skipped": loop_compaction_skipped,
             }
+            live_summary = steering_delivery_source.get("state", {}).get("live_summary")
+            if live_summary:
+                meta["live_summary"] = live_summary
             if session_provider_route:
                 meta[LLM_PROVIDER_ROUTE_METADATA_KEY] = session_provider_route
             if agent_run_id and (had_stream_error or request_failed or stream_cancelled):
@@ -2762,7 +2765,9 @@ class AgentService:
                             # 3) Clear author_edits_sha256 whenever any alerted file was read this turn so a
                             #    second author edit (V2 -> V3) never emits <author_edits unchanged="true"/>.
                             cached_fingerprints: dict[str, Any] | None = None
-                            if effective_context_fingerprints:
+                            # A handoff can replace a full read with its findings. Never mark
+                            # those files as still present in the next model's working set.
+                            if effective_context_fingerprints and not writing_state.get("live_summary"):
                                 from agent.loop.turn_context import _WARM_DEDUP_MAX_TRACKED_FILES
 
                                 read_file_hashes, read_file_ids = _read_file_hashes_for_fingerprints(

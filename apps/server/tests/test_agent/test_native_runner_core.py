@@ -307,6 +307,96 @@ async def _collect_events(state: dict[str, Any], model_client: Any, **kwargs: An
 
 
 # ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_long_read_compacts_in_place_multiple_times_without_replaying_tools(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent.core import llm_failover
+    from config import agent_runtime
+
+    reads = []
+    summaries = []
+    monkeypatch.setattr(agent_runtime, "AGENT_LOOP_COMPACT_AT_TOKENS", 12_000)
+
+    async def read(args, **kwargs):
+        fid = args["ids"][0]
+        reads.append(fid)
+        return _mcp_json({"status": "success", "data": [{"id": fid, "content": fid + "证据" * 1600}]})
+
+    async def summarize(**kwargs):
+        summaries.append(json.dumps(kwargs["messages"], ensure_ascii=False))
+        reply = SimpleNamespace(content=f"已读范围和证据-{len(summaries)}")
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=reply, finish_reason="stop")],
+            usage={"prompt_tokens": 500, "completion_tokens": 15, "prompt_tokens_details": {"cached_tokens": 100}},
+        ), None
+
+    async def providers(*args, **kwargs):
+        return [SimpleNamespace(name="test", model="model", uses_responses_api=False)]
+
+    monkeypatch.setattr(llm_failover, "aordered_providers", providers)
+    monkeypatch.setattr(llm_failover, "acreate_chat_completion", summarize)
+    _patch_tool(monkeypatch, "read_files", read)
+    turns = [
+        _ScriptedTurn(events=[ResponseDone(
+            output_items=[_fc_item(f"c{i}", "read_files", {"ids": [f"chapter-{i}"]})],
+            usage={"input_tokens": 11_800 if i in (15, 36) else 4000, "output_tokens": 10},
+        )]) for i in range(47)
+    ]
+    turns.append(_ScriptedTurn(events=[ResponseDone(output_items=[_msg_item("已核对")])]))
+    model = ScriptedModelClient(turns)
+    state = _make_state(user_message="逐章读完，核对假设")
+    events = await _collect_events(state, model)
+    assert reads == [f"chapter-{i}" for i in range(47)]
+    assert len(summaries) == 2
+    assert "chapter-14" in summaries[0] and "chapter-15" not in summaries[0]
+    assert "已读范围和证据-1" in summaries[1]
+    for i, number in [(15, 1), (36, 2)]:
+        items = model.received_inputs[i + 1].items
+        assert items[-2]["call_id"] == items[-1]["call_id"] == f"c{i}"
+        assert "证据" * 1600 in items[-1]["output"]
+        assert any(item.get("content") == state["user_message"] for item in items)
+        assert f"已读范围和证据-{number}" in str(items)
+        assert "chapter-0" not in str(items)
+    assert state["live_summary"] == "已读范围和证据-2"
+    assert state["run_meter"].model_calls == 50
+    end = next(ev for ev in events if ev.type == StreamEventType.MESSAGE_END)
+    assert end.data["usage"]["cache_read_tokens"] == 200
+    assert end.data["usage"]["output_tokens"] == 500
+
+
+@pytest.mark.asyncio
+async def test_live_summary_failure_folds_only_old_reads_and_backs_off(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from agent.loop.compaction import CompactionOutcome
+    from config import agent_runtime
+
+    monkeypatch.setattr(agent_runtime, "AGENT_LOOP_COMPACT_AT_TOKENS", 20_000)
+    summarize = AsyncMock(return_value=CompactionOutcome(skipped="provider_error"))
+    monkeypatch.setattr("agent.runtime.runner.compact_history", summarize)
+
+    async def read(args, **kwargs):
+        body = "原" * (9000 if args["ids"][0] == "first" else 1300)
+        return _mcp_json({"status": "success", "data": [{"id": args["ids"][0], "content": body}]})
+
+    _patch_tool(monkeypatch, "read_files", read)
+    model = ScriptedModelClient([
+        _ScriptedTurn(events=[ResponseDone(
+            output_items=[_fc_item(fid, "read_files", {"ids": [fid]})],
+            usage={"input_tokens": 19_800, "input_tokens_details": {"cached_tokens": 19_000}},
+        )]) for fid in ("first", "second", "third")
+    ] + [_ScriptedTurn(events=[ResponseDone(output_items=[_msg_item("done")])])])
+    state = _make_state()
+    await _collect_events(state, model)
+    assert summarize.await_count == 1
+    assert len(model.received_inputs) == 4
+    items = model.received_inputs[2].items
+    assert "context_budget_compaction" in items[2]["output"]
+    assert "原" * 1300 in items[-1]["output"]
+    assert "live_summary" not in state
+
+
 # Gap #2: GeneratorExit / CancelledError / Repetition teardown + cost & ledger
 # ---------------------------------------------------------------------------
 

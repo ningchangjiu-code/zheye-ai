@@ -36,6 +36,8 @@ class WritingState(TypedDict, total=False):
     # 本轮最近一次正常结束的原生 run 完整输入项：同轮续跑只在末尾追加，
     # 整轮干净结束后也直接交给 wire_prefix_cache 缓存。
     run_items: list[Any]
+    # 同一任务可多次交接。只保存最近一次有效的累计摘要。
+    live_summary: str
     # 运行中/边界消费到、尚未喂进下一次 run 的作者插话文本。
     pending_steering: list[str]
     # 已经放进某次 run 输入、真正交给模型的插话条数（按取出顺序计的前缀长度）。

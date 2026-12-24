@@ -123,6 +123,7 @@ async def test_resume_preserves_interrupted_progress_even_across_summary(db_sess
     user, project, chat = chat_with_history
 
     def interrupted(state):
+        state["live_summary"] = "第八章的落款推翻了早先的猜测"
         yield StreamEvent(type=StreamEventType.THINKING, data={"thinking": "旧" * 3000 + "已核对第九章"})
         yield StreamEvent(type=StreamEventType.TEXT, data={"text": "先整理角色的选择。"})
         yield from _error_stream(state)
@@ -135,6 +136,7 @@ async def test_resume_preserves_interrupted_progress_even_across_summary(db_sess
     row = _rows(db_session, chat)[-1]
     meta = json.loads(row.message_metadata)
     assert meta["interrupted_run_id"] == "interrupted-run"
+    assert meta["live_summary"] == "第八章的落款推翻了早先的猜测"
     row.tool_calls = json.dumps([{
         "name": "read_files", "status": "success",
         "result": [{"id": "source-id", "title": "第九章", "content": "正文" * 1000}],
@@ -161,6 +163,7 @@ async def test_resume_preserves_interrupted_progress_even_across_summary(db_sess
     assert len(inputs) == 1
     assert "已核对第九章" in inputs[0] and "旧" * 2_000 not in inputs[0]
     assert "source-id" in inputs[0]
+    assert "第八章的落款推翻了早先的猜测" in inputs[0]
     if compact:
         assert "正文" * 1000 not in inputs[0]
     assert "先整理角色的选择" in inputs[0]

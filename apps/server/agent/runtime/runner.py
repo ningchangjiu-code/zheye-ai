@@ -15,11 +15,13 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
 from agent.core.author_facing_text import (
+    compaction_status_text,
     memory_overflow_wrap_up_text,
     tool_arg_progress_text,
     tool_preparing_text,
 )
 from agent.core.events import WALL_CLOCK_LIMIT, steering_received_event
+from agent.core.llm_providers import context_limit
 from agent.core.message_manager import is_non_zh_language
 from agent.core.output_truncation import OUTPUT_TRUNCATED_HISTORY
 from agent.core.run_meter import AgentRunMeter, TimingOutcome
@@ -40,9 +42,17 @@ from agent.core.stream_processor import (
     find_repetition_start,
     starts_with_leaked_tool_call_marker,
 )
-from agent.core.usage import sum_response_usages
+from agent.core.usage import extract_response_usage, sum_response_usages
 from agent.core.workflow_events import StreamEvent, StreamEventType
 from agent.core.writing_state import WritingState
+from agent.loop.compaction import LiveHandoff, compact_history
+from agent.loop.history import (
+    LoopHistory,
+    estimate_provider_items_tokens,
+    estimate_provider_text_tokens,
+    estimate_tools_schema_tokens,
+    is_summary_message,
+)
 from agent.loop.wire_prefix_cache import short_sha256, system_prompt_sha256, tools_schema_sha256
 from agent.runtime.failover_client import FailoverStreamClient
 from agent.runtime.guards.events import mcp_text_result
@@ -980,6 +990,10 @@ async def run_native_streaming_agent(
         )
         record_steering_delivered(state, len(delivered_steering) + len(initial_steering))
         transcript_items: list[dict[str, Any]] = list(run_input)
+        # Keep the active request, selections, attachments and steering verbatim.
+        pinned_items = run_input[len(base_items):]
+        if continuing:
+            pinned_items = [item for item in run_input if item.get("role") == "user" and not is_summary_message(item)]
 
         start_model = (
             await _preferred_model_name(
@@ -1009,6 +1023,9 @@ async def run_native_streaming_agent(
             project_read_only=req_ctx.project_read_only,
             allow_project_memory_write=req_ctx.allow_project_memory_write,
         )
+        live_threshold = context_limit(agent_runtime.AGENT_LOOP_COMPACT_AT_TOKENS, 0.65)
+        fixed_tokens = estimate_provider_text_tokens(system_prompt) + estimate_tools_schema_tokens(turn_tools)
+        next_compaction = live_threshold
         tool_executor = ToolExecutor(
             request_context=req_ctx,
             failure_breaker=failure_breaker,
@@ -1067,7 +1084,8 @@ async def run_native_streaming_agent(
             )
             turn_input = ModelTurnInput(
                 system_prompt=system_prompt,
-                items=call_items,
+                # Freeze the accepted prefix before appending tool calls/results.
+                items=list(call_items),
                 tools=turn_tools,
                 temperature=1.0,
                 top_p=0.95,
@@ -1247,6 +1265,7 @@ async def run_native_streaming_agent(
                 if turn_done is not None
                 else str(getattr(active_model_client, "last_response_stop_basis", "") or "")
             )
+            batch_start = len(transcript_items)
             transcript_items.extend(output_items)
 
             served_model = getattr(active_model_client, "served_model", None)
@@ -1329,13 +1348,60 @@ async def run_native_streaming_agent(
             if run_meter.exhausted:
                 run_meter.budget_stopped = True
                 break
-            if any(_is_file_body_pending_output(out) for out in batch_outputs) and req_ctx.overdue_file_bodies():
+            awaiting_body = any(_is_file_body_pending_output(out) for out in batch_outputs)
+            if awaiting_body and req_ctx.overdue_file_bodies():
                 break
             if run_meter.wall_clock_landing_exhausted:
                 break
             if turn_budget.calls >= AGENT_TOOL_CALL_MAX_ITERATIONS:
                 max_turns_exhausted = True
                 break
+
+            # Measure the active window, never the cumulative usage of this task.
+            if (
+                batch_start <= len(pinned_items)
+                or turn_budget.landing_injected
+                or run_meter.past_wrap_up
+                or run_meter.model_calls + 1 >= run_meter.max_model_calls
+                or awaiting_body
+            ):
+                continue
+            measured = extract_response_usage(turn_usage)
+            prefix_tokens = measured.get("input_tokens", 0) + measured.get("cache_read_tokens", 0)
+            if not prefix_tokens:
+                prefix_tokens = fixed_tokens + estimate_provider_items_tokens(turn_input.items)
+            fresh_batch = transcript_items[batch_start:]
+            batch_tokens = estimate_provider_items_tokens(fresh_batch)
+            projected = prefix_tokens + batch_tokens
+            if projected < next_compaction:
+                continue
+
+            yield StreamEvent(
+                type=StreamEventType.THINKING,
+                data={"message": compaction_status_text(state.get("language"), "compacting")},
+            )
+            # Summarize the last accepted input, never the new, potentially
+            # oversized request. Keep all new function calls paired with results.
+            handoff = await compact_history(
+                LoopHistory(items=turn_input.items, last_prompt_tokens=prefix_tokens),
+                system_prompt=system_prompt, session_id=req_ctx.session_id, run_meter=run_meter,
+                request_context=req_ctx, english=english, handoff=LiveHandoff(turn_tools, turn_usages),
+            )
+            if handoff.record and handoff.items:
+                replacement = [*pinned_items, *handoff.items]
+                if estimate_provider_items_tokens(replacement) < estimate_provider_items_tokens(turn_input.items):
+                    state["live_summary"] = handoff.record["summary"]
+                    transcript_items = [*replacement, *fresh_batch]
+                    next_compaction = live_threshold
+                    continue
+            # A failed handoff must not repeatedly bill the same prefix. Reduce
+            # pressure locally, keeping the unread batch intact and paired.
+            folded = IntraRunToolOutputTrimmer.fold_after_failed_handoff(
+                turn_input.items, prefix_tokens=prefix_tokens, threshold=live_threshold,
+                new_tokens=batch_tokens,
+            )
+            transcript_items = [*folded, *fresh_batch]
+            next_compaction = projected + max(1, live_threshold // 4)
 
         # ---------------- Hook 7: Finalization ----------------
         if repetition_stopped:
