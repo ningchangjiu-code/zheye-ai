@@ -488,7 +488,6 @@ async def test_skipped_compaction_is_recorded_and_not_retried_every_turn(
     下一轮输入没长够就不再付摘要调用。"""
     from unittest.mock import AsyncMock
 
-    from agent.core.message_manager import MessageManager
     from agent.loop.history import (
         estimate_provider_items_tokens,
         estimate_provider_text_tokens,
@@ -501,14 +500,6 @@ async def test_skipped_compaction_is_recorded_and_not_retried_every_turn(
     chat, _rows = _seed_loop_session(db_session, user, project, prompt_tokens=19_000)
 
     pre_history = load_loop_history(db_session, project_id=project.id, user_id=user.id, chat_session_id=chat.id)
-    system_prompt = MessageManager(project_id=project.id, user_id=user.id).build_system_prompt(
-        session=db_session, language="zh", skill_catalog=""
-    )
-    expected_at_tokens = (
-        estimate_provider_items_tokens(pre_history.items)
-        + estimate_provider_text_tokens(system_prompt)
-        + estimate_tools_schema_tokens()
-    )
 
     captured: list[dict] = []
     runs_list = [
@@ -536,6 +527,12 @@ async def test_skipped_compaction_is_recorded_and_not_retried_every_turn(
     ).one()
     skipped = json.loads(user_row.message_metadata)["compaction_skipped"]
     assert skipped["reason"] == "empty_or_truncated_summary"
+    # 第一轮实际发送的系统提示包含本次会话的写入权限。
+    expected_at_tokens = (
+        estimate_provider_items_tokens(pre_history.items)
+        + estimate_provider_text_tokens(captured[0]["system_prompt"])
+        + estimate_tools_schema_tokens()
+    )
     assert skipped["at_prompt_tokens"] == expected_at_tokens
     assert skipped["at_prompt_tokens"] > _COMPACTION_E2E_THRESHOLD
 
