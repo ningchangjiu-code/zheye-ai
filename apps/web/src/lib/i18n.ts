@@ -121,7 +121,7 @@ export function languageOptionsFor(userAgent: string) {
   };
 }
 
-i18n
+export const localeReady = i18n
   // One lazy bundle per language, shared across all namespace reads
   .use(new LocaleBundleBackend())
   // Language detection from `?lang=` or localStorage (see languageDetection)

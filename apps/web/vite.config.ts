@@ -5,6 +5,7 @@ import { visualizer } from 'rollup-plugin-visualizer'
 import fs from 'fs'
 import path from 'path'
 import { localeBundlePlugin } from './scripts/locale-bundle-plugin'
+import { startupPreloads } from './scripts/startup-preloads'
 
 /**
  * Public docs routes for the sitemap, derived from the same markdown tree that
@@ -207,6 +208,7 @@ export default defineConfig({
     localeBundlePlugin(path.resolve(__dirname, 'public/locales')),
     react(),
     apiPreconnectPlugin(),
+    startupPreloads(),
     appVersionManifest(),
     sitemapPlugin({
       // 从环境变量读取 hostname,开发环境用 localhost

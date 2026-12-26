@@ -54,7 +54,22 @@ describe('main bootstrap', () => {
     expect(initWebVitalsLogging).toHaveBeenCalledOnce()
     expect(installChunkRecoveryHandlers).toHaveBeenCalledOnce()
     expect(createRoot).toHaveBeenCalledWith(document.getElementById('root'))
-    expect(renderMock).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(renderMock).toHaveBeenCalledOnce())
+  })
+
+  it('keeps the startup shell until the core locale is ready and mounts once', async () => {
+    let resolveLocale!: () => void
+    const localeReady = new Promise<void>(resolve => { resolveLocale = resolve })
+    vi.doMock('../lib/i18n', () => ({ localeReady }))
+    try {
+      await import('../main.tsx')
+      expect(renderMock).not.toHaveBeenCalled()
+      resolveLocale()
+      await localeReady
+      expect(renderMock).toHaveBeenCalledOnce()
+    } finally {
+      vi.doUnmock('../lib/i18n')
+    }
   })
 
   it('scrubs OAuth callback credentials from the URL before analytics starts', async () => {

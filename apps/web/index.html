@@ -16,9 +16,27 @@
         <link rel="preconnect" href="https://api.zenstory.ai" crossorigin />
         <link rel="dns-prefetch" href="https://api.zenstory.ai" />
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <!-- startup-preloads -->
     </head>
     <body>
         <div id="root"></div>
+        <div id="startup" role="status">
+            <span>折页 · 加载中…</span>
+            <a href="">加载时间较长，重新加载</a>
+        </div>
+        <style>
+            #startup { display: none }
+            #root:empty + #startup {
+                display: grid; position: fixed; inset: 0; place-content: center;
+                gap: 16px; text-align: center; font: 600 20px system-ui, sans-serif;
+                color: #27634f; background: #fafaf8;
+            }
+            #startup a { color: inherit; font-size: 14px; visibility: hidden; animation: show-reload 0s 10s forwards }
+            @keyframes show-reload { to { visibility: visible } }
+            @media (prefers-color-scheme: dark) {
+                #root:empty + #startup { background: #171b1a; color: #aad7c6 }
+            }
+        </style>
         <script type="module" src="/src/main.tsx"></script>
     </body>
 </html>

@@ -2,7 +2,7 @@ import './lib/polyfills'
 import { StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
-import './lib/i18n'
+import { localeReady } from './lib/i18n'
 import App from './App.tsx'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { PageLoader } from './components/PageLoader'
@@ -39,7 +39,8 @@ initWebVitalsLogging()
 installChunkRecoveryHandlers()
 startAppUpdateChecks()
 
-createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!)
+const mount = () => root.render(
   <StrictMode>
     <ErrorBoundary area="app" variant="page">
       <QueryClientProvider client={queryClient}>
@@ -50,3 +51,7 @@ createRoot(document.getElementById('root')!).render(
     </ErrorBoundary>
   </StrictMode>,
 )
+
+// Keep the HTML shell until the app can render its first route without an
+// extra Suspense commit for core translations. Keep error recovery available.
+void localeReady.then(mount, mount)
